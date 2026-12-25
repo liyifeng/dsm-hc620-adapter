@@ -6,7 +6,7 @@
 
 ![](./docs/main.png)
 
-![](./docs/synology FileStation.png)
+![](docs/synologyFileStation.png)
 
 ## 使用方式
 
