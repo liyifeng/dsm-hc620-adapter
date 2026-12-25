@@ -1,0 +1,6 @@
+#!/bin/sh
+PATH=/usr/sbin:/usr/bin:/sbin:/bin:/usr/syno/bin:/usr/syno/sbin
+export PATH
+BIN=/var/packages/HC620Manager/target/bin/hc620-manager
+ROOT_SERVICE=/usr/local/lib/hc620-manager
+WEB_PROTOCOL_MARKER=/run/hc620-manager-ui-v2

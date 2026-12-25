@@ -1,0 +1,19 @@
+[Unit]
+Description=HC620 Manager
+Requires=hc620-manager-guard.service
+After=hc620-manager-guard.service
+RequiresMountsFor=/volume1
+
+[Service]
+Type=simple
+ExecStart=/usr/local/lib/hc620-manager/bin/hc620-manager serve
+ExecStartPost=/usr/local/lib/hc620-manager/bin/hc620-manager ready
+ExecStop=/usr/local/lib/hc620-manager/bin/hc620-manager quiesce
+TimeoutStartSec=240
+TimeoutStopSec=240
+Restart=on-failure
+RestartSec=5
+KillMode=control-group
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""Inspect a locally built SPK without installing it."""
+import argparse
+import hashlib
+import io
+import json
+from pathlib import Path, PurePosixPath
+import re
+import subprocess
+import tarfile
+
+
+def unpack(data):
+    result = {}
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:*") as archive:
+        for member in archive:
+            path = PurePosixPath(member.name)
+            if path.is_absolute() or ".." in path.parts or member.issym() or member.islnk():
+                raise ValueError(f"Unsafe archive member: {member.name}")
+            if member.isfile():
+                if member.name in result:
+                    raise ValueError(f"Duplicate member: {member.name}")
+                result[member.name] = (archive.extractfile(member).read(), member.mode)
+    return result
+
+
+def verify_ui(inner):
+    # DSM may load package UI assets into its own desktop document.
+    assets = {n for n in inner if n.startswith("ui/") and n.endswith((".css", ".js"))}
+    if assets != {"ui/hc620-manager.css", "ui/hc620-manager.js"}:
+        raise ValueError(f"Unexpected DSM UI resources: {sorted(assets)}")
+    html = inner["ui/index.html"][0].decode()
+    for tag in ('<html id="hc620-manager"', 'href="hc620-manager.css"', 'src="hc620-manager.js"'):
+        if tag not in re.sub(r'\?v=[0-9]+(?=")', '', html):
+            raise ValueError(f"Missing isolated application entry: {tag}")
+    # This stylesheet uses flat rules, comma lists and media blocks only.
+    css = inner["ui/hc620-manager.css"][0].decode()
+    if "@import" in css or css.count("{") != css.count("}"):
+        raise ValueError("Unsafe stylesheet structure")
+    for group in re.findall(r"([^{}]+)\{", css):
+        if re.fullmatch(r"@media\s*\([^{}]+\)", group.strip()):
+            continue
+        for selector in group.split(","):
+            if not re.match(r"^html#hc620-manager(?: |$)", selector.strip()):
+                raise ValueError(f"Unscoped DSM selector: {selector}")
+
+
+def verify(path):
+    outer = unpack(path.read_bytes())
+    privilege = json.loads(outer["conf/privilege"][0])
+    if privilege != {"defaults": {"run-as": "package"}}:
+        raise ValueError("Package must use unprivileged lifecycle scripts")
+    info = dict(re.findall(r'^([a-z_]+)="([^"\n]*)"$', outer["INFO"][0].decode(), re.M))
+    for field in ("package", "version", "arch", "os_min_ver", "maintainer", "dsmuidir"):
+        if not info.get(field):
+            raise ValueError(f"Missing INFO field: {field}")
+    package = outer["package.tgz"][0]
+    if hashlib.md5(package).hexdigest() != info["checksum"]:
+        raise ValueError("Invalid package.tgz checksum")
+    inner = unpack(package)
+    resource = json.loads(outer["conf/resource"][0])
+    if resource or info.get("adminport"):
+        raise ValueError("Native DSM UI must not register a separate port")
+    if "ui/api.cgi" not in inner or not inner["ui/api.cgi"][1] & 0o111:
+        raise ValueError("Missing executable DSM CGI bridge")
+    if inner["ui/api.cgi"][0] != inner["bin/hc620-manager"][0]:
+        raise ValueError("CGI bridge binary mismatch")
+    for name in ("preinst", "postinst", "preuninst", "preupgrade", "postupgrade", "start-stop-status"):
+        content, mode = outer["scripts/" + name]
+        if not mode & 0o111:
+            raise ValueError(f"Non executable script: {name}")
+        subprocess.run(["sh", "-n"], input=content, check=True)
+    for name in ("hc620-sa6400", "hc620-sa6400-direct"):
+        subprocess.run(["sh", "-n"], input=inner["runtime/" + name][0], check=True)
+    for name in ("bin/hc620-manager", "modules/hc620-sd.ko", "modules/dm-hc620-zoned.ko"):
+        data, _ = inner[name]
+        if data[:4] != b"\x7fELF" or int.from_bytes(data[18:20], "little") != 62:
+            raise ValueError(f"Expected x86_64 ELF: {name}")
+    sums = inner["modules/SHA256SUMS"][0].decode().splitlines()
+    for line in sums:
+        digest, name = line.split()
+        if hashlib.sha256(inner["modules/" + name][0]).hexdigest() != digest:
+            raise ValueError(f"Invalid module checksum: {name}")
+    bundle = unpack(inner["bootstrap/root-service.tar.gz"][0])
+    manifest = {}
+    for line in bundle["SHA256SUMS"][0].decode().splitlines():
+        digest, name = line.split("  ", 1)
+        if name in manifest:
+            raise ValueError(f"Duplicate bootstrap checksum: {name}")
+        manifest[name] = digest
+    if set(manifest) != set(bundle) - {"SHA256SUMS"}:
+        raise ValueError("Incomplete bootstrap checksum manifest")
+    for name, digest in manifest.items():
+        if hashlib.sha256(bundle[name][0]).hexdigest() != digest:
+            raise ValueError(f"Invalid bootstrap checksum: {name}")
+    for name in ("bin/hc620-manager", "modules/hc620-sd.ko", "modules/dm-hc620-zoned.ko",
+                 "modules/target.env", "runtime/hc620-sa6400", "runtime/hc620-sa6400-direct",
+                 "units/hc620-manager.service", "units/hc620-manager-guard.service"):
+        if bundle[name][0] != inner[name][0]:
+            raise ValueError(f"Bootstrap and package differ: {name}")
+    for name in ("install.sh", "upgrade.sh", "uninstall.sh"):
+        subprocess.run(["sh", "-n"], input=bundle[name][0], check=True)
+    if info["version"] in ("1.0.17-0001", "1.0.18-0001", "1.0.19-0001", "1.0.20-0001", "1.0.21-0001", "1.0.22-0001", "1.0.23-0001", "1.0.24-0001"):
+        for data, required in (
+            (outer["scripts/preuninst"][0], [b"check-clean", b"UPGRADE", b"SYNOPKG_TEMP_LOGFILE"]),
+            (bundle["uninstall.sh"][0], [b"remove-service --local-confirm"]),
+            (inner["ui/index.html"][0], [b'id="remove-service"', b'id="removal-dialog"']),
+            (inner["ui/hc620-manager.js"][0], [b"preview-removal", b'Action:"remove"']),
+            (inner["bin/hc620-manager"][0], [b"main.serviceResidue", b"main.removalCLI", b"main.removeOverSSH"]),
+        ):
+            if not all(part in data for part in required):
+                raise ValueError(f"Incomplete two-step removal support: {required}")
+    app_config = json.loads(inner["ui/config"][0])
+    app = app_config[".url"][info["dsmappname"]]
+    expected_url = f"/webman/3rdparty/{info['package']}/index.html"
+    if app.get("url") != expected_url or "ui/index.html" not in inner:
+        raise ValueError(f"DSM desktop URL must be {expected_url}")
+    for name in ("ui/config", "ui/index.html", "ui/hc620-manager.js", "ui/hc620-manager.css"):
+        if name not in inner:
+            raise ValueError(f"Missing UI file: {name}")
+    if info["version"] in ("1.0.20-0001", "1.0.21-0001", "1.0.22-0001", "1.0.23-0001", "1.0.24-0001"):
+        html = inner["ui/index.html"][0].decode()
+        cards = re.split(r'<div class="stat(?: [^"]*)?">', html)[1:]
+        if (len(cards) != 4
+                or 'id="service-state"' not in cards[0]
+                or not all(key in cards[1] for key in ('id="total"', 'id="mounted"'))
+                or 'data-tab="activity"' in html or 'id="activity-view"' in html):
+            raise ValueError("Unexpected disk summary layout")
+    verify_ui(inner)
+    print(f"OK {path.name} ({info['arch']})")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("packages", nargs="+", type=Path)
+    for package in parser.parse_args().packages:
+        verify(package)

@@ -1,0 +1,15 @@
+*.o
+*.ko
+*.mod
+*.mod.c
+*.cmd
+*.order
+*.symvers
+Module.symvers
+modules.order
+.cache/
+build/
+*.log
+.DS_Store
+/development.md
+.idea

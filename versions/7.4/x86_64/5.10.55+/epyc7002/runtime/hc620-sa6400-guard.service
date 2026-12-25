@@ -1,0 +1,13 @@
+[Unit]
+Description=Keep the HC620 share read-only while the disk is offline
+After=syno-volume-posthook.service
+RequiresMountsFor=/volume1
+Before=pkg-synosamba-smbd.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/hc620-sa6400-direct guard
+
+[Install]
+WantedBy=multi-user.target

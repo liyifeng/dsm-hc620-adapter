@@ -1,0 +1,14 @@
+[Unit]
+Description=HC620 Manager offline mount protection
+After=syno-volume-posthook.service
+RequiresMountsFor=/volume1
+Before=pkg-synosamba-smbd.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/lib/hc620-manager/runtime/hc620-sa6400-direct guard
+TimeoutStartSec=180
+
+[Install]
+WantedBy=multi-user.target

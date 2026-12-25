@@ -1,0 +1,17 @@
+[Unit]
+Description=Mount the HC620 as an independent Btrfs volume
+Requires=hc620-sa6400-guard.service
+After=systemd-udevd.service hc620-sa6400-guard.service
+RequiresMountsFor=/volume1
+Conflicts=hc620-sa6400.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=120
+TimeoutStopSec=180
+ExecStart=/usr/local/sbin/hc620-sa6400-direct start
+ExecStop=/usr/local/sbin/hc620-sa6400-direct stop
+
+[Install]
+WantedBy=multi-user.target

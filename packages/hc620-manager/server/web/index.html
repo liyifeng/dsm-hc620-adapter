@@ -1,0 +1,86 @@
+<!doctype html>
+<html id="hc620-manager" lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HC620 Manager</title>
+  <link rel="icon" href="icon.png">
+  <link rel="stylesheet" href="hc620-manager.css?v=24">
+  <script src="hc620-manager.js?v=24" defer></script>
+</head>
+<body>
+  <dialog id="removal-dialog" aria-labelledby="removal-title">
+    <h2 id="removal-title" data-text="removeService"></h2>
+    <p data-text="removeWarning"></p>
+    <p id="removal-count"></p><ul id="removal-volumes"></ul>
+    <div class="dialog-actions"><button id="removal-cancel" class="secondary" data-text="cancel"></button><button id="removal-confirm" data-text="removeConfirm"></button></div>
+  </dialog>
+  <dialog id="service-dialog">
+    <form id="service-form">
+      <h2 id="service-title"></h2>
+      <p id="auth-hint"></p>
+      <label><span data-text="account"></span><input id="service-user" autocomplete="username" required></label>
+      <label><span data-text="password"></span><input id="service-password" type="password" autocomplete="off" required></label>
+      <label><span data-text="otp"></span><input id="service-otp" autocomplete="one-time-code"></label>
+      <fieldset id="save-duration">
+        <legend data-text="duration"></legend>
+        <label><input type="radio" id="save-once" name="duration" value="once"><span data-text="once"></span></label>
+        <label><input type="radio" id="save-five" name="duration" value="five" checked><span data-text="five"></span></label>
+      </fieldset>
+      <small data-text="memoryHint"></small>
+      <p id="service-auth-error" role="alert"></p>
+      <div class="dialog-actions"><button id="service-cancel" type="button" class="secondary" data-text="cancel"></button><button id="service-confirm" class="primary" data-text="confirm"></button></div>
+    </form>
+  </dialog>
+  <div class="shell" id="app-view">
+    <p id="legacy-warning" class="error" hidden></p>
+    <main>
+      <header class="topbar">
+        <span>DSM / HC620 Manager</span>
+        <div class="header-actions"><label><span data-text="language"></span> <select id="language"><option value="zh-CN">简体中文</option><option value="en">English</option></select></label><button id="logout" hidden class="secondary" data-text="logout"></button></div>
+      </header>
+      <div class="content">
+        <section id="disk-view">
+          <div class="heading"><div><div class="eyebrow">STORAGE MANAGEMENT</div><h1 data-text="disks"></h1><p data-text="intro"></p></div>
+            <div class="actions"><button id="remove-service" hidden class="secondary" data-text="removeService"></button><button id="refresh" class="secondary" data-text="refresh"></button></div>
+          </div>
+          <div class="stats">
+            <div class="stat service-stat">
+              <span data-text="service"></span>
+              <strong id="service-state" role="status">—</strong>
+              <i id="service-dot" class="dot neutral" aria-hidden="true"></i>
+            </div>
+            <div class="stat disk-counts">
+              <div><span data-text="total"></span><strong id="total">0</strong></div>
+              <div><span data-text="mounted"></span><strong id="mounted">0</strong></div>
+            </div>
+            <div class="stat"><span data-text="available"></span><strong id="available">0</strong><i class="dot blue"></i></div>
+            <div class="stat"><span data-text="offline"></span><strong id="offline">0</strong><i class="dot amber"></i></div>
+          </div>
+          <p id="removal-status" role="status"></p>
+          <div class="notice"><span class="info">i</span><span data-text="filter"></span></div>
+          <p id="error" role="alert" hidden></p>
+          <div class="panel">
+            <div class="toolbar"><div><h2 data-text="list"></h2><small id="selected"></small></div>
+              <div class="actions"><button id="enable" class="primary" data-text="enable"></button><button id="disable" class="secondary" data-text="disable"></button></div>
+            </div>
+            <div class="table-wrap"><table>
+              <thead><tr><th><input id="all" type="checkbox" aria-label="Select all"></th><th data-text="device"></th><th data-text="identity"></th><th data-text="mount"></th><th data-text="state"></th></tr></thead>
+              <tbody id="rows"></tbody>
+            </table></div>
+            <div class="foot" data-text="foot"></div>
+          </div>
+        </section>
+        <footer class="author" id="copyright"><span id="copyright-text"></span><a class="source-link" href="https://github.com/liyifeng/dsm-hc620-adapter" target="_blank" rel="noopener noreferrer"><svg class="github-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.65 7.65 0 0 1 2-.27c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg><span data-text="suiteHome"></span></a></footer>
+      </div>
+    </main>
+  </div>
+  <dialog id="confirm">
+    <h2 id="dialog-title"></h2><p id="dialog-text"></p><ul id="targets"></ul>
+    <div id="name-fields"></div>
+    <label id="share-label"><span data-text="shareUser"></span><input id="share-user" autocomplete="off"></label>
+    <div class="dialog-actions"><button id="cancel" class="secondary" data-text="cancel"></button><button id="accept" class="primary" data-text="confirm"></button></div>
+  </dialog>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>

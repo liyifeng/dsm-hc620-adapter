@@ -1,0 +1,110 @@
+#!/bin/sh
+set -eu
+
+PATH=/usr/sbin:/usr/bin:/sbin:/bin:/usr/syno/bin:/usr/syno/sbin
+MODULE_DIR=/usr/local/lib/modules/hc620-sa6400/72806-3
+RAW_SECTORS=27344764928
+# 52,156 zones less four metadata zones and 16 reserved reclaim zones.
+MAP_SECTORS=27334279168
+
+fail() {
+    printf '%s\n' "$*" >&2
+    exit 1
+}
+
+map_name_for() {
+    printf 'hc620_%s\n' "$(printf '%s' "$1" | sha256sum | cut -c1-20)"
+}
+
+load() {
+    local name=$1 file=$2
+    shift 2
+    [ -d "/sys/module/$name" ] || insmod "$MODULE_DIR/$file" "$@"
+}
+
+find_device() {
+    wanted=$1
+    found=
+    for candidate in /sys/class/scsi_device/*/device; do
+        [ -r "$candidate/wwid" ] || continue
+        [ "$(cat "$candidate/type" 2>/dev/null)" = 20 ] || continue
+        [ "$(cat "$candidate/wwid" 2>/dev/null)" = "$wanted" ] || continue
+        [ -z "$found" ] || fail "More than one SCSI device has WWID $wanted"
+        found=$candidate
+    done
+    [ -n "$found" ] || fail "HC620 $wanted is absent"
+    [ "$(awk '{$1=$1; print}' "$found/model")" = HSH721414ALE6M4 ] &&
+        [ "$(awk '{$1=$1; print}' "$found/vendor")" = HGST ] ||
+        fail 'The configured disk does not match the expected HC620'
+    printf '%s\n' "$found"
+}
+
+prepare_raw() {
+    wanted=$1
+    case "$(uname -m)" in
+        x86_64|amd64) ;;
+        *) fail 'Unsupported architecture' ;;
+    esac
+    [ -r /etc.defaults/VERSION ] || fail 'DSM version information is unavailable'
+    . /etc.defaults/VERSION
+    case "${productversion:-}" in
+        7.2|7.2.*) ;;
+        *) fail 'DSM major or minor version changed' ;;
+    esac
+
+    device=$(find_device "$wanted")
+    # hc620_sd probes only supported HC620 TYPE_ZBC devices; one module instance
+    # can therefore provide block devices for every HC620 installed in the NAS.
+    load hc620_sd hc620-sd.ko writable=Y
+    set -- "$device"/block/hc620_*
+    [ "$#" -eq 1 ] && [ -d "$1" ] || fail "HC620 block device was not created for $wanted"
+    raw=${1##*/}
+    for attempt in $(seq 1 15); do
+        [ ! -b "/dev/$raw" ] || break
+        sleep 1
+    done
+    [ "$(cat "/sys/class/block/$raw/device/wwid" 2>/dev/null)" = "$wanted" ] ||
+        fail 'The bound block device does not match the selected WWID'
+    [ -b "/dev/$raw" ] && [ "$(blockdev --getsz "/dev/$raw")" = "$RAW_SECTORS" ] &&
+        [ "$(blockdev --getro "/dev/$raw")" = 0 ] ||
+        fail 'HC620 block device size or write protection differs from the verified drive'
+    load dm_hc620_zoned dm-hc620-zoned.ko
+}
+
+open_mapping() {
+    wanted=$1
+    raw=$2
+    map_name=$(map_name_for "$wanted")
+    if ! dmsetup info "$map_name" >/dev/null 2>&1; then
+        dmsetup create "$map_name" --table "0 $MAP_SECTORS hc620-zoned /dev/$raw"
+    fi
+    [ "$(dmsetup table "$map_name" | awk '{print $1, $2, $3}')" = "0 $MAP_SECTORS hc620-zoned" ] ||
+        fail 'Existing mapping differs from the HC620 mapping'
+    [ -b "/dev/mapper/$map_name" ] || fail 'HC620 mapper node is absent'
+    major_minor=$(dmsetup info -c --noheadings --separator : -o major,minor "$map_name" | tr -d ' ')
+    [ -e "/sys/dev/block/$major_minor/slaves/$raw" ] ||
+        fail 'Existing mapping does not refer to the configured HC620'
+    printf '%s\n' "/dev/mapper/$map_name"
+}
+
+case "${1:-}" in
+    prepare)
+        [ "$#" -eq 2 ] || fail 'Usage: hc620-sa6400 prepare WWID'
+        wanted=$2
+        prepare_raw "$wanted"
+        device=$(find_device "$wanted")
+        set -- "$device"/block/hc620_*
+        [ "$#" -eq 1 ] && [ -d "$1" ] || fail "HC620 block device was not created for $wanted"
+        printf '%s\n' "/dev/${1##*/}"
+        ;;
+    map)
+        [ "$#" -eq 2 ] || fail 'Usage: hc620-sa6400 map WWID'
+        wanted=$2
+        prepare_raw "$wanted"
+        device=$(find_device "$wanted")
+        set -- "$device"/block/hc620_*
+        [ "$#" -eq 1 ] && [ -d "$1" ] || fail "HC620 block device was not created for $wanted"
+        open_mapping "$wanted" "${1##*/}"
+        ;;
+    *) fail 'Usage: hc620-sa6400 [prepare|map] WWID' ;;
+esac

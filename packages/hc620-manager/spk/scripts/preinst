@@ -1,0 +1,23 @@
+#!/bin/sh
+set -eu
+. "$(dirname "$0")/common"
+. "$(dirname "$0")/target.env"
+[ -r /etc.defaults/VERSION ] || exit 1
+. /etc.defaults/VERSION
+case "${productversion:-}" in
+    "$DSM_SERIES"|"$DSM_SERIES".*) ;;
+    *) echo "Requires DSM $DSM_SERIES" >&2; exit 1 ;;
+esac
+[ "${buildnumber:-}" = "$DSM_BUILD" ] && [ "${smallfixnumber:-0}" = "$DSM_UPDATE" ] || {
+    echo "Requires DSM build $DSM_BUILD Update $DSM_UPDATE" >&2
+    exit 1
+}
+[ "$(uname -r)" = "$KERNEL_RELEASE" ] || { echo 'Kernel mismatch' >&2; exit 1; }
+[ "$(uname -m)" = "$CPU_ARCH" ] || { echo 'Architecture mismatch' >&2; exit 1; }
+case "$(uname -a)" in
+    *"synology_${DSM_PLATFORM}_"*) ;;
+    *) echo 'Synology platform mismatch' >&2; exit 1 ;;
+esac
+if [ -d /usr/local/etc/hc620-sa6400.installer ]; then
+    echo 'Legacy HC620 installation detected. SPK installed without taking over disks. Migrate before installing the root service.' >&2
+fi

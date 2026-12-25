@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+. "$(dirname "$0")/common"
+[ "${SYNOPKG_PKG_STATUS:-}" != UPGRADE ] || exit 0
+if [ -e "$ROOT_SERVICE" ] || [ -L "$ROOT_SERVICE" ] || ! "$BIN" check-clean; then
+    message='后台磁盘服务尚未清理或无法核实状态。请先打开 HC620 Manager，点击「卸载后台服务」，完成后再返回套件中心卸载。 / Open HC620 Manager, choose Uninstall background service, then retry in Package Center.'
+    echo "$message" >&2
+    if [ -n "${SYNOPKG_TEMP_LOGFILE:-}" ]; then
+        printf '%s\n' "$message" >> "$SYNOPKG_TEMP_LOGFILE"
+    fi
+    exit 1
+fi

@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+# Validate the new target before DSM removes the old package.
+/bin/sh "$(dirname "$0")/preinst"

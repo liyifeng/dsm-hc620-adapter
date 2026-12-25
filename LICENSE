@@ -1,0 +1,5 @@
+This project distributes modifications and derived kernel source under the
+GNU General Public License version 2 only (GPL-2.0-only), consistent with the
+Linux kernel source from which the kernel patch is derived.
+
+The full license text is available at https://www.gnu.org/licenses/old-licenses/gpl-2.0.txt
