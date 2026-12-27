@@ -21,15 +21,17 @@ type Volume struct {
 	ShareUser string `json:"-"`
 }
 type Disk struct {
-	Serial  string `json:"serial"`
-	WWID    string `json:"wwid"`
-	Address string `json:"address"`
-	Model   string `json:"model"`
-	Bytes   uint64 `json:"bytes"`
-	Name    string `json:"name"`
-	State   string `json:"state"`
-	Slot    int    `json:"slot"`
-	DSMID   string `json:"dsm_id"`
+	Layout      string `json:"layout,omitempty"`
+	Fingerprint string `json:"fingerprint,omitempty"`
+	Serial      string `json:"serial"`
+	WWID        string `json:"wwid"`
+	Address     string `json:"address"`
+	Model       string `json:"model"`
+	Bytes       uint64 `json:"bytes"`
+	Name        string `json:"name"`
+	State       string `json:"state"`
+	Slot        int    `json:"slot"`
+	DSMID       string `json:"dsm_id"`
 }
 
 func read(path string) string {
@@ -143,8 +145,7 @@ func inventory(config map[string]Volume) ([]Disk, error) {
 	for _, entry := range devices {
 		device := filepath.Join(root, entry.Name(), "device")
 		if read(filepath.Join(device, "type")) != "20" ||
-			read(filepath.Join(device, "vendor")) != "HGST" ||
-			read(filepath.Join(device, "model")) != "HSH721414ALE6M4" {
+			read(filepath.Join(device, "vendor")) != "HGST" {
 			continue
 		}
 		id := read(filepath.Join(device, "wwid"))
@@ -161,7 +162,7 @@ func inventory(config map[string]Volume) ([]Disk, error) {
 			n, _ := strconv.ParseUint(read(filepath.Join("/sys/class/block", b.Name(), "size")), 10, 64)
 			sectors += n
 		}
-		// Nominal capacity of this exact model until the driver reports sectors.
+		// HC620 capacity until the driver reports sectors.
 		if sectors == 0 {
 			sectors = 27344764928
 		}
@@ -169,7 +170,7 @@ func inventory(config map[string]Volume) ([]Disk, error) {
 		if vol.WWID != "" {
 			state = "offline"
 		}
-		candidates = append(candidates, Disk{WWID: id, Address: entry.Name(), Model: "HSH721414ALE6M4", Bytes: sectors * 512, Name: vol.Name, State: state})
+		candidates = append(candidates, Disk{WWID: id, Address: entry.Name(), Model: read(filepath.Join(device, "model")), Bytes: sectors * 512, Name: vol.Name, State: state})
 	}
 	for _, d := range candidates {
 		if counts[d.WWID] != 1 {

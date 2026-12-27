@@ -58,6 +58,12 @@ def verify(path):
     if hashlib.md5(package).hexdigest() != info["checksum"]:
         raise ValueError("Invalid package.tgz checksum")
     inner = unpack(package)
+    release = re.fullmatch(r"1\.0\.(\d+)-0001", info["version"])
+    if release:
+        html = inner["ui/index.html"][0].decode()
+        cache_versions = re.findall(r'(?:hc620-manager\.css|hc620-manager\.js)\?v=(\d+)', html)
+        if cache_versions != [release.group(1), release.group(1)]:
+            raise ValueError("UI asset cache versions must match the package release")
     resource = json.loads(outer["conf/resource"][0])
     if resource or info.get("adminport"):
         raise ValueError("Native DSM UI must not register a separate port")
@@ -77,6 +83,8 @@ def verify(path):
         if data[:4] != b"\x7fELF" or int.from_bytes(data[18:20], "little") != 62:
             raise ValueError(f"Expected x86_64 ELF: {name}")
     sums = inner["modules/SHA256SUMS"][0].decode().splitlines()
+    if b"HSH721414ALE6M4 " in inner["modules/hc620-sd.ko"][0]:
+        raise ValueError("hc620-sd.ko still contains the M4-only probe filter")
     for line in sums:
         digest, name = line.split()
         if hashlib.sha256(inner["modules/" + name][0]).hexdigest() != digest:
@@ -98,9 +106,15 @@ def verify(path):
                  "units/hc620-manager.service", "units/hc620-manager-guard.service"):
         if bundle[name][0] != inner[name][0]:
             raise ValueError(f"Bootstrap and package differ: {name}")
+    if release and int(release.group(1)) >= 37:
+        initializer = "runtime/initialize-dmz.py"
+        source = bundle[initializer][0]
+        if source != inner[initializer][0] or b"--fingerprint" not in source or b"--serial" not in source:
+            raise ValueError("Missing or mismatched guarded initializer")
+        compile(source, initializer, "exec")
     for name in ("install.sh", "upgrade.sh", "uninstall.sh"):
         subprocess.run(["sh", "-n"], input=bundle[name][0], check=True)
-    if info["version"] in ("1.0.17-0001", "1.0.18-0001", "1.0.19-0001", "1.0.20-0001", "1.0.21-0001", "1.0.22-0001", "1.0.23-0001", "1.0.24-0001"):
+    if info["version"] in ("1.0.17-0001", "1.0.18-0001", "1.0.19-0001", "1.0.20-0001", "1.0.21-0001", "1.0.22-0001", "1.0.23-0001", "1.0.24-0001", "1.0.25-0001"):
         for data, required in (
             (outer["scripts/preuninst"][0], [b"check-clean", b"UPGRADE", b"SYNOPKG_TEMP_LOGFILE"]),
             (bundle["uninstall.sh"][0], [b"remove-service --local-confirm"]),
@@ -113,12 +127,14 @@ def verify(path):
     app_config = json.loads(inner["ui/config"][0])
     app = app_config[".url"][info["dsmappname"]]
     expected_url = f"/webman/3rdparty/{info['package']}/index.html"
+    if release and int(release.group(1)) >= 36:
+        expected_url += f"?v={release.group(1)}"
     if app.get("url") != expected_url or "ui/index.html" not in inner:
         raise ValueError(f"DSM desktop URL must be {expected_url}")
     for name in ("ui/config", "ui/index.html", "ui/hc620-manager.js", "ui/hc620-manager.css"):
         if name not in inner:
             raise ValueError(f"Missing UI file: {name}")
-    if info["version"] in ("1.0.20-0001", "1.0.21-0001", "1.0.22-0001", "1.0.23-0001", "1.0.24-0001"):
+    if info["version"] in ("1.0.20-0001", "1.0.21-0001", "1.0.22-0001", "1.0.23-0001", "1.0.24-0001", "1.0.25-0001"):
         html = inner["ui/index.html"][0].decode()
         cards = re.split(r'<div class="stat(?: [^"]*)?">', html)[1:]
         if (len(cards) != 4

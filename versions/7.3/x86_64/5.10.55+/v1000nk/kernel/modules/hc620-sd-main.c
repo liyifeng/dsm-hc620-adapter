@@ -4289,8 +4289,7 @@ static int sd_probe(struct device *dev)
 	int error;
 
 	if (sdp->type != TYPE_ZBC ||
-	    strncmp(sdp->vendor, "HGST    ", 8) ||
-	    strncmp(sdp->model, "HSH721414ALE6M4 ", 16))
+	    strncmp(sdp->vendor, "HGST    ", 8))
 		return -ENODEV;
 
 	scsi_autopm_get_device(sdp);

@@ -17,9 +17,9 @@ func TestBatchContinuesAndRejectsConcurrentJobs(t *testing.T) {
 	recorded := make(chan Job, 1)
 	var calls []string
 	w := &Worker{jobs: map[string]*Job{},
-		perform: func(op Operation, id, sid string) error {
+		perform: func(op Operation, id string) error {
 			calls = append(calls, id)
-			if sid != "session" || op.User != "admin" {
+			if op.User != "admin" {
 				return fmt.Errorf("incorrect context")
 			}
 			if id == "a" {
@@ -39,7 +39,7 @@ func TestBatchContinuesAndRejectsConcurrentJobs(t *testing.T) {
 	}
 	post := func() *httptest.ResponseRecorder {
 		r := httptest.NewRequest("POST", "/operations", strings.NewReader(`{"action":"enable","ids":["a","b","c"],"user":"admin","actor":"admin"}`))
-		r.Header.Set("X-DSM-SID", "session")
+		r.Header.Set("X-HC620-Session", "session")
 		r.Header.Set("X-Operation-Grant", grant)
 		out := httptest.NewRecorder()
 		w.handler().ServeHTTP(out, r)

@@ -52,7 +52,11 @@ func TestUnlistedZonedIdentity(t *testing.T) {
 	if !zonedIdentityAbsent("DEMO1234", id, `{"disks":[{"id":"sata1"}]}`) {
 		t.Fatal("unlisted drive rejected")
 	}
-	for _, ref := range []string{"demo1234", "5000CCA012345678", "HSH721414ALE6M4"} {
+	// Two drives can share a model. Only a matching serial or WWID identifies this drive.
+	if !zonedIdentityAbsent("DEMO1234", id, `{"model":"HSH721414ALE6M4","serial":"DEMO5678"}`) {
+		t.Fatal("a different drive with the same model blocked discovery")
+	}
+	for _, ref := range []string{"demo1234", "5000CCA012345678"} {
 		if zonedIdentityAbsent("DEMO1234", id, ref) {
 			t.Fatal("ignored DSM identity", ref)
 		}

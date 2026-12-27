@@ -8,8 +8,10 @@ geometry mismatches, and non-empty sequential zones without --reset.
 import argparse
 import ctypes
 import fcntl
+import hashlib
 import os
 import struct
+import stat
 import sys
 
 SG_IO = 0x2285
@@ -117,10 +119,10 @@ def find_hc620():
         base = os.path.join('/sys/block', name, 'device')
         try:
             vendor = open(os.path.join(base, 'vendor')).read().strip()
-            model = open(os.path.join(base, 'model')).read().strip()
+            device_type = open(os.path.join(base, 'type')).read().strip()
         except OSError:
             continue
-        if vendor == 'HGST' and model == 'HSH721414ALE6M4':
+        if vendor == 'HGST' and device_type == '20':
             matches.append(name)
     if len(matches) != 1:
         raise SystemExit('Expected exactly one HC620 in /sys/block; found %r; pass --disk explicitly' % matches)
@@ -145,19 +147,25 @@ def main():
     ap.add_argument('--disk', default=None, help='raw HC620 block device; auto-detected when omitted')
     ap.add_argument('--reset', action='store_true', help='reset non-empty sequential zones')
     ap.add_argument('--wwid', required=True, help='expected SCSI WWID of the authorized HC620')
+    ap.add_argument('--serial', help='physical serial number confirmed before writing')
+    ap.add_argument('--fingerprint', help='SHA-256 of the disk blocks checked by Manager')
     ap.add_argument('--write', action='store_true', help='perform initialization writes')
     args = ap.parse_args()
+    if args.write and (not args.serial or not args.fingerprint):
+        raise SystemExit('A confirmed serial and layout fingerprint are required')
 
     disk_name = os.path.basename(os.path.normpath(args.disk)) if args.disk else find_hc620()
     sysfs_disk = os.path.join('/sys/block', disk_name)
     try:
-        model = open(os.path.join(sysfs_disk, 'device/model')).read().strip()
+        device_type = open(os.path.join(sysfs_disk, 'device/type')).read().strip()
         vendor = open(os.path.join(sysfs_disk, 'device/vendor')).read().strip()
+        model = open(os.path.join(sysfs_disk, 'device/model')).read().strip()
         capacity = int(open(os.path.join(sysfs_disk, 'size')).read().strip())
     except OSError as exc:
         raise SystemExit('Cannot inspect raw device %s through %s: %s' % (args.disk or disk_name, sysfs_disk, exc))
-    if vendor != 'HGST' or model != 'HSH721414ALE6M4':
-        raise SystemExit('Refusing unexpected disk: %r %r' % (vendor, model))
+    if (vendor != 'HGST' or device_type != '20' or not model.startswith('HSH721414')
+            or capacity != 27344764928):
+        raise SystemExit('Refusing unexpected disk: vendor=%r type=%r' % (vendor, device_type))
     if not disk_name.startswith('hc620_'):
         raise SystemExit('Expected a private HC620 block device')
     with open(os.path.join(sysfs_disk, 'device/wwid')) as f:
@@ -241,7 +249,31 @@ def main():
         with open('/sys/block/' + disk_name + '/ro') as f:
             if f.read().strip() != '0':
                 raise SystemExit('Disk driver is read only')
-    diskfd = os.open(disk_path, os.O_RDWR | os.O_EXCL)
+    diskfd = os.open(disk_path, os.O_RDWR | os.O_EXCL | os.O_NOFOLLOW)
+    # Recheck both opened descriptors after locking, before the first reset.
+    for fd, base, kind in ((diskfd, sysfs_disk, stat.S_ISBLK),
+                           (sgfd, os.path.join('/sys/class/scsi_generic', os.path.basename(sg_path)), stat.S_ISCHR)):
+        st = os.fstat(fd)
+        dev = '%d:%d' % (os.major(st.st_rdev), os.minor(st.st_rdev))
+        if not kind(st.st_mode) or open(base + '/dev').read().strip() != dev:
+            raise SystemExit('Device node has changed')
+        if (open(base + '/device/wwid').read().strip() != args.wwid or
+                open(base + '/device/vpd_pg80', 'rb').read()[4:].strip() != args.serial.encode()):
+            raise SystemExit('Disk identity has changed')
+    if os.listdir(holders_dir):
+        raise SystemExit('Disk is in use')
+    digest = hashlib.sha256()
+    for block in (0, 1, 16, 16384, 65536, 131072):
+        buf = os.pread(diskfd, BLOCK_SIZE, block * BLOCK_SIZE)
+        if len(buf) != BLOCK_SIZE:
+            raise SystemExit('Short read during final disk verification')
+        if block in (0, 131072) and buf[:4] == b'DBZD':
+            raise SystemExit('Existing dm-zoned metadata detected')
+        digest.update(buf)
+    if digest.hexdigest() != args.fingerprint:
+        raise SystemExit('Disk contents changed since confirmation')
+    if dirty and digest.digest() == hashlib.sha256(bytes(6 * BLOCK_SIZE)).digest():
+        raise SystemExit('Blank headers but written sequential zones. Inspect disk manually.')
     if args.reset:
         for i, z in enumerate(dirty, 1):
             reset_zone(sgfd, z[0])

@@ -22,7 +22,8 @@ var webFiles embed.FS
 
 type session struct {
 	User         string
-	SID          string
+	DesktopTag   string
+	Binding      string
 	CSRF         string
 	Expires      time.Time
 	Grant        string
@@ -31,7 +32,6 @@ type session struct {
 type gatewayState struct {
 	sync.Mutex
 	sessions   map[string]session
-	attempts   map[string][]time.Time
 	client     *http.Client
 	adminCheck func(string) bool
 	bootstrap  bool
@@ -50,7 +50,9 @@ func (g *gatewayState) current(r *http.Request) (session, bool) {
 	g.Lock()
 	defer g.Unlock()
 	s, ok := g.sessions[cookie.Value]
-	if !ok || time.Now().After(s.Expires) {
+	tag := r.Header.Get("X-HC620-Desktop-Tag")
+	if !ok || tag == "" || tag != s.DesktopTag || time.Now().After(s.Expires) ||
+		(g.bootstrap && r.Header.Get("X-HC620-Desktop-Admin") != s.User) {
 		delete(g.sessions, cookie.Value)
 		return session{}, false
 	}
@@ -65,7 +67,6 @@ func (g *gatewayState) current(r *http.Request) (session, bool) {
 	}
 	if !check(s.User) {
 		delete(g.sessions, cookie.Value)
-		go logoutDSM(s.SID)
 		return session{}, false
 	}
 	return s, true
@@ -90,51 +91,39 @@ func (g *gatewayState) handle(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
-	if r.URL.Path == "/api/login" && r.Method == "POST" {
-		if !sameOrigin(r) {
-			failure(w, 403, fmt.Errorf("invalid origin"))
+	if r.URL.Path == "/desktop/session" && r.Method == "GET" {
+		user, tag := r.Header.Get("X-HC620-Desktop-Admin"), r.Header.Get("X-HC620-Desktop-Tag")
+		check := g.adminCheck
+		if check == nil {
+			check = localAdmin
+		}
+		if !validUser.MatchString(user) || tag == "" || !check(user) {
+			failure(w, 401, fmt.Errorf("DSM administrator login required"))
 			return
 		}
-		host, _, _ := net.SplitHostPort(r.Header.Get("X-HC620-Client"))
+		cookie, _ := r.Cookie(sessionCookieName(r))
+		var token string
+		if cookie != nil {
+			token = cookie.Value
+		}
 		g.Lock()
-		now := time.Now()
-		recent := []time.Time{}
-		for _, t := range g.attempts[host] {
-			if now.Sub(t) < time.Minute {
-				recent = append(recent, t)
+		s, ok := g.sessions[token]
+		if !ok || s.User != user || s.DesktopTag != tag || !time.Now().Before(s.Expires) {
+			// A different desktop SID must not retain the previous grant.
+			delete(g.sessions, token)
+			if len(g.sessions) >= 128 {
+				g.Unlock()
+				failure(w, 503, fmt.Errorf("session limit reached"))
+				return
 			}
+			token = randomID()
+			s = session{User: user, DesktopTag: tag, CSRF: randomID(), Binding: randomID()}
 		}
-		if len(recent) >= 5 {
-			g.Unlock()
-			failure(w, 429, fmt.Errorf("try again later"))
-			return
-		}
-		g.attempts[host] = append(recent, now)
-		g.Unlock()
-		var body struct{ User, Password, OTP string }
-		if decode(r, &body) != nil {
-			failure(w, 400, fmt.Errorf("invalid login"))
-			return
-		}
-		sid, err := loginDSM(body.User, body.Password, body.OTP)
-		if err != nil {
-			authFailure(w, err, 401, fmt.Errorf("DSM login failed or administrator access required"))
-			return
-		}
-		token := randomID()
-		s := session{User: body.User, SID: sid, CSRF: randomID(), Expires: now.Add(30 * time.Minute)}
-		g.Lock()
-		if len(g.sessions) >= 128 {
-			g.Unlock()
-			logoutDSM(sid)
-			failure(w, 503, fmt.Errorf("session limit reached"))
-			return
-		}
+		s.Expires = time.Now().Add(30 * time.Minute)
 		g.sessions[token] = s
-		delete(g.attempts, host)
 		g.Unlock()
 		http.SetCookie(w, &http.Cookie{Name: sessionCookieName(r), Value: token, Path: "/", Secure: requestScheme(r) == "https", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: 1800})
-		reply(w, 200, map[string]any{"user": s.User, "csrf": s.CSRF, "legacy": legacyInstalled(), "grantExpires": s.GrantExpires})
+		reply(w, 200, map[string]any{"user": s.User, "csrf": s.CSRF, "legacy": legacyInstalled(), "grantExpires": s.GrantExpires, "desktop": true})
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/") {
@@ -156,12 +145,28 @@ func (g *gatewayState) handle(w http.ResponseWriter, r *http.Request) {
 			g.Lock()
 			delete(g.sessions, cookie.Value)
 			g.Unlock()
-			logoutDSM(s.SID)
 			http.SetCookie(w, &http.Cookie{Name: sessionCookieName(r), Path: "/", Secure: requestScheme(r) == "https", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: -1})
 			reply(w, 200, map[string]bool{"ok": true})
 			return
 		}
 		path := strings.TrimPrefix(r.URL.Path, "/api")
+		// Browser input may only affect a read-only, unprivileged preview.
+		// Never pass its snapshot to the worker or use it to authorize a write.
+		if r.Method == "POST" && isPreview(r.URL.Path) {
+			var preview storageSnapshot
+			if !g.bootstrap || json.NewDecoder(http.MaxBytesReader(w, r.Body, maxPreviewBytes)).Decode(&preview) != nil {
+				failure(w, 400, fmt.Errorf("invalid storage preview"))
+				return
+			}
+			allowed, err := preview.allowed()
+			if err != nil {
+				failure(w, 400, err)
+				return
+			}
+			r.URL.Path = strings.TrimPrefix(path, "/preview")
+			replyDisks(w, nil, allowed, r)
+			return
+		}
 		if g.bootstrap && rootRequest("/package-status") != nil {
 			// Jobs live only in worker memory. A stopped worker has no resumable jobs.
 			if path == "/jobs" && r.Method == "GET" {
@@ -171,17 +176,11 @@ func (g *gatewayState) handle(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 			}
-			if (path == "/disks" || path == "/names") && r.Method == "GET" {
-				allowed, err := dsmAllowed(s.SID)
-				if err != nil {
-					failure(w, 503, err)
-					return
-				}
-				r.URL.Path = path
-				replyDisks(w, nil, allowed, r)
-			} else {
-				failure(w, 503, fmt.Errorf("service stopped"))
-			}
+			failure(w, 503, fmt.Errorf("service stopped"))
+			return
+		}
+		if g.bootstrap && read(webMarker) != workerProtocol && path != "/jobs" && !strings.HasPrefix(path, "/jobs/") {
+			failure(w, 409, fmt.Errorf("disk service upgrade required"))
 			return
 		}
 		var body io.Reader
@@ -209,12 +208,18 @@ func (g *gatewayState) handle(w http.ResponseWriter, r *http.Request) {
 			failure(w, 404, fmt.Errorf("not found"))
 			return
 		}
-		req, err := http.NewRequest(r.Method, "http://localhost"+path, body)
+		// Older workers used /authorize to log into DSM again. Never send
+		// credentials to that endpoint, even during a package upgrade.
+		workerPath := path
+		if path == "/authorize" {
+			workerPath = "/authorize-ssh"
+		}
+		req, err := http.NewRequest(r.Method, "http://localhost"+workerPath, body)
 		if err != nil {
 			failure(w, 400, err)
 			return
 		}
-		req.Header.Set("X-DSM-SID", s.SID)
+		req.Header.Set("X-HC620-Session", s.Binding)
 		if path == "/names" {
 			req.Header.Set("X-HC620-Selection", r.Header.Get("X-HC620-Selection"))
 		}
@@ -238,7 +243,7 @@ func (g *gatewayState) handle(w http.ResponseWriter, r *http.Request) {
 			cookie, _ := r.Cookie(sessionCookieName(r))
 			g.Lock()
 			current, ok := g.sessions[cookie.Value]
-			if ok && current.SID == s.SID {
+			if ok && current.DesktopTag == s.DesktopTag {
 				current.Grant = result.Grant
 				current.GrantExpires = result.Expires
 				g.sessions[cookie.Value] = current
@@ -288,30 +293,20 @@ func newGateway() *gatewayState {
 	tr := &http.Transport{DialContext: func(_ context.Context, _, _ string) (net.Conn, error) {
 		return net.Dial("unix", socket)
 	}}
-	g := &gatewayState{sessions: map[string]session{}, attempts: map[string][]time.Time{},
+	g := &gatewayState{sessions: map[string]session{},
 		client: &http.Client{Transport: tr, Timeout: 30 * time.Second}}
 	go func() {
 		ticker := time.NewTicker(time.Minute)
 		defer ticker.Stop()
 		for range ticker.C {
-			var expired []string
 			g.Lock()
 			now := time.Now()
 			for token, s := range g.sessions {
 				if now.After(s.Expires) {
-					expired = append(expired, s.SID)
 					delete(g.sessions, token)
 				}
 			}
-			for host, times := range g.attempts {
-				if len(times) == 0 || now.Sub(times[len(times)-1]) > time.Minute {
-					delete(g.attempts, host)
-				}
-			}
 			g.Unlock()
-			for _, sid := range expired {
-				logoutDSM(sid)
-			}
 		}
 	}()
 	return g

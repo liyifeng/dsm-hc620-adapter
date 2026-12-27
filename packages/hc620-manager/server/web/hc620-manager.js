@@ -10,19 +10,24 @@ const messages = {
     duration:"密码保存时长", once:"一次性", five:"5分钟",
     memoryHint:"账号和密码仅保存在当前页面内存中。刷新、关闭或退出后清除。验证码不保存。",
     otpHint:"此账号已开启两步验证，请输入最新验证码。", badOTP:"验证码错误或已过期，请输入最新验证码。",
-    sessionLost:"管理员会话已失效，请重新登录后再试。", sshFailed:"本机 SSH 认证失败，请检查账号的 SSH 登录权限及认证方式。",
-    badLogin:"登录失败，请检查管理员账号和密码。",
+    sessionLost:"请在 DSM 桌面确认管理员登录状态，然后刷新列表。", sshFailed:"本机 SSH 认证失败，请检查账号的 SSH 登录权限及认证方式。",
+    upgrade:"升级后台磁盘服务", upgradeHint:"升级会暂时卸载受管卷并重启服务。请先关闭共享文件，再输入当前管理员的 SSH 和 sudo 凭据确认升级。",
     service:"后台磁盘服务", serviceStart:"启动服务", serviceStop:"停止服务", serviceSetup:"安装并启动后台磁盘服务（root）",
     serviceAuth:"请输入 DSM 管理员凭据以执行服务操作，需要 SSH 和 sudo 权限。",
     servicePaused:"已暂停", serviceRunning:"运行中", serviceStopped:"已停止", serviceMissing:"尚未安装", serviceOther:"其他状态",
-    disks:"硬盘管理", suiteHome:"套件主页", language:"语言", logout:"退出登录",
+    disks:"硬盘管理", suiteHome:"套件主页", language:"语言", logout:"退出应用授权",
     loginHint:"请输入 DSM 管理员凭据以授权本次磁盘操作。", account:"DSM 账号", password:"密码",
-    otp:"验证码（如已启用双重验证）", login:"登录", intro:"管理 HC620 硬盘挂载与开机自动挂载。",
+    otp:"验证码（如已启用双重验证）", login:"授权磁盘操作", intro:"管理 HC620 硬盘挂载与开机自动挂载。",
     refresh:"刷新列表", total:"可管理硬盘", mounted:"已挂载", available:"可启用", offline:"已启用 · 离线", attention:"已挂载 · 共享需检查",
     filter:"仅显示通过 DSM 存储清单和系统占用检查的 HC620 硬盘。", list:"硬盘列表",
     selected:n=>`已选择 ${n} 块硬盘`, enable:"开启所选", disable:"关闭所选",
     device:"序列号/型号", identity:"容量 / WWID", mount:"挂载目录", state:"状态", slot:n=>`硬盘 ${n}`,
-    foot:"操作按 WWID 执行。启用要求已有 Btrfs 卷。",
+    foot:"自动挂载需要 dm-zoned 上的 Btrfs 卷。初始格式化会清除所选硬盘的全部数据。",
+    native:"原生 Btrfs Zoned", blank:"未检测到卷标识", unknown:"格式未确认", needsFormat:"需要初始化", format:"初始格式化",
+    formatText:"此操作会清除该盘全部数据，包括已有文件系统。请先备份。完成后将创建 dm-zoned 和普通 Btrfs 卷，自动挂载需另行开启。",
+    formatPrompt:s=>"输入硬盘序列号 "+s+" 确认清除数据", erase:"清除数据并格式化",
+    formatted:"初始格式化完成。请勾选该硬盘，点击“开启所选”以启用自动挂载。", formatting:"正在初始格式化，请勿断电或拔盘…",
+    inspect:"检查格式", inspectHint:"需要后台服务检查磁盘格式",
     cancel:"关闭", confirm:"确认", shareUser:"共享读写权限的 DSM 用户",
     enableTitle:"开启所选硬盘", disableTitle:"关闭自动挂载",
     enableText:"挂载以下硬盘并启用开机自动挂载。", disableText:"正常卸载以下卷并关闭自动挂载；清理空挂载目录，保留其中已有内容和磁盘数据。",
@@ -30,7 +35,7 @@ const messages = {
     noDisks:"没有符合条件的 HM-SMR 硬盘。"
   },
   en: {
-    sessionLost:"The administrator session expired. Sign in again.", sshFailed:"Local SSH authentication failed. Check SSH access and authentication methods.",
+    sessionLost:"Check your administrator session on the DSM desktop, then refresh the list.", sshFailed:"Local SSH authentication failed. Check SSH access and authentication methods.",
     removeService:"Uninstall background service", removePreview:"Review affected volumes", removeConfirm:"Confirm uninstall",
     removeWarning:"Close open files first. This stops the service, safely unmounts managed volumes and removes automatic mounts and app-created shares. Disk data and logs are kept.",
     removeCount:n=>"Affected volumes: "+n, removing:"Removing the service and checking the result. Keep this window open…",
@@ -38,18 +43,23 @@ const messages = {
     duration:"Remember password for", once:"Once", five:"5 minutes",
     memoryHint:"In memory until reload, close or sign out. Codes are never saved.",
     otpHint:"Enter the latest two-step verification code.", badOTP:"Code incorrect or expired. Enter a fresh code.",
-    badLogin:"Check the administrator account and password.",
+    upgrade:"Upgrade disk service", upgradeHint:"The upgrade temporarily unmounts managed volumes and restarts the service. Close shared files, then enter your SSH and sudo credentials to confirm.",
     service:"Background disk service", serviceStart:"Start service", serviceStop:"Stop service", serviceSetup:"Install and start the root disk service",
     serviceAuth:"Enter DSM administrator credentials. SSH and sudo access are required.",
     servicePaused:"Paused", serviceRunning:"Running", serviceStopped:"Stopped", serviceMissing:"Not installed", serviceOther:"Other state",
-    disks:"Disk management", suiteHome:"Package home", language:"Language", logout:"Sign out",
+    disks:"Disk management", suiteHome:"Package home", language:"Language", logout:"End app session",
     loginHint:"Authorize this disk operation with DSM administrator credentials.", account:"DSM account", password:"Password",
-    otp:"Verification code (if enabled)", login:"Sign in", intro:"Manage HC620 mounts and automatic mounting at startup.",
+    otp:"Verification code (if enabled)", login:"Authorize disk operation", intro:"Manage HC620 mounts and automatic mounting at startup.",
     refresh:"Refresh", total:"Manageable", mounted:"Mounted", available:"Available", offline:"Enabled · offline", attention:"Mounted · check share",
     filter:"Only HC620 disks that pass DSM inventory and device usage checks are shown.", list:"Disk list",
     selected:n=>`${n} disk(s) selected`, enable:"Enable selected", disable:"Disable selected",
     device:"Serial / model", identity:"Capacity / WWID", mount:"Mount directory", state:"Status", slot:n=>`Drive ${n}`,
-    foot:"Operations use WWID. Enabling requires an existing Btrfs volume.",
+    foot:"Automatic mounting requires Btrfs on dm-zoned. Initial formatting erases all data on the selected disk.",
+    native:"Native Btrfs Zoned", blank:"No volume signature found", unknown:"Unrecognized layout", needsFormat:"Initialization required", format:"Initial format",
+    formatText:"This erases all data and existing filesystems on this disk. Back up first. A new Btrfs volume will be created on dm-zoned. Enable automatic mounting separately.",
+    formatPrompt:s=>"Type the disk serial "+s+" to confirm erasure", erase:"Erase and format",
+    formatted:"Format complete. Select the disk and click Enable selected to turn on automatic mounting.", formatting:"Formatting. Keep the disk connected and powered on…",
+    inspect:"Check format", inspectHint:"Disk service required to check format",
     cancel:"Close", confirm:"Confirm", shareUser:"DSM user with read and write share access",
     enableTitle:"Enable selected disks", disableTitle:"Disable selected",
     enableText:"Mount these disks and enable automatic mounting.", disableText:"Unmount these volumes and disable automatic mounting. Empty mount directories are removed; existing contents and disk data are retained.",
@@ -98,6 +108,7 @@ function showError(message) {
   $("error").hidden=!message;
 }
 function signedOut() {
+  resetCredentials(); dsmTokenPromise=null;
   session=null; grantUntil=0; $("logout").hidden=true;
 }
 async function responseData(response) {
@@ -108,16 +119,19 @@ async function responseData(response) {
   }
 }
 async function api(path,body,headers={}) {
+  if (nativeDSM) headers["X-SYNO-TOKEN"]=await dsmToken();
   if (body!==undefined) {
     headers["Content-Type"]="application/json";
     if (session) headers["X-CSRF-Token"]=session.csrf;
-    if (nativeDSM && !session && path!=="login") headers["X-SYNO-TOKEN"]=await dsmToken();
   }
   const response=await fetch(apiURL(path),{method:body===undefined?"GET":"POST",headers,
     body:body===undefined?undefined:JSON.stringify(body),credentials:"same-origin"});
   const data=await responseData(response);
   if (!response.ok) {
-    if (response.status===401 && path!=="login" && path!=="authorize") signedOut();
+    if (response.status===401 && (path!=="authorize" || !data.reason)) {
+      signedOut();
+      throw Object.assign(Error(t("sessionLost")),{status:401,reason:"session_required"});
+    }
     throw Object.assign(new Error(data.error || response.statusText),{status:response.status,reason:data.reason});
   }
   return data;
@@ -132,7 +146,7 @@ function signedIn(s) {
   $("share-user").value=s.user;
 }
 async function waitJob(job) {
-  busy=true; render(); toast(t("working"));
+  busy=true; render(); toast(t(job.action==="format"?"formatting":"working"));
   try {
     while (!job.done) {
       await new Promise(resolve=>setTimeout(resolve,1000));
@@ -140,6 +154,9 @@ async function waitJob(job) {
     }
     await refresh();
     const failures=(job.results || []).filter(r=>r.error);
+    if (!failures.length && job.action==="format") {
+      $("format-status").textContent=t("formatted"); $("format-status").hidden=false;
+    }
     if (failures.length) showError(failures.map(r=>r.id+": "+r.error).join("\n"));
   } finally {
     busy=false; toast(""); render();
@@ -152,16 +169,18 @@ async function resumeJob() {
     if (active) await waitJob(active);
   } catch(e) { showError(e.message); }
 }
+const needsFormat=d=>d.state==="available" && ["native","blank"].includes(d.layout);
+const selectable=d=>d.state!=="available" || !d.layout || d.layout==="dmz";
 function actions() {
   $("remove-service").disabled=busy;
   $("logout").disabled=busy;
-  const chosen=disks.filter(d=>selected.has(d.wwid));
+  const eligible=disks.filter(selectable), chosen=eligible.filter(d=>selected.has(d.wwid));
   $("selected").textContent=t("selected")(chosen.length);
   $("enable").disabled=busy || session?.legacy || !chosen.some(d=>d.state==="available");
   $("disable").disabled=busy || session?.legacy || !chosen.some(d=>d.state!=="available");
-  $("all").checked=disks.length>0 && chosen.length===disks.length;
-  $("all").indeterminate=chosen.length>0 && chosen.length<disks.length;
-  $("all").disabled=busy || disks.length===0;
+  $("all").checked=eligible.length>0 && chosen.length===eligible.length;
+  $("all").indeterminate=chosen.length>0 && chosen.length<eligible.length;
+  $("all").disabled=busy || eligible.length===0;
 }
 function render() {
   const rows=$("rows"); rows.replaceChildren();
@@ -171,7 +190,7 @@ function render() {
   }
   for (const d of disks) {
     const row=el("tr"); row.classList.toggle("selected",selected.has(d.wwid));
-    const check=el("input"); check.type="checkbox"; check.checked=selected.has(d.wwid); check.disabled=busy;
+    const check=el("input"); check.type="checkbox"; check.checked=selected.has(d.wwid); check.disabled=busy || !selectable(d);
     check.setAttribute("aria-label",d.wwid);
     check.addEventListener("change",()=>{
       if (check.checked) selected.add(d.wwid); else selected.delete(d.wwid);
@@ -181,35 +200,100 @@ function render() {
     const device=el("td"); device.append(el("strong",diskLabel(d)),el("small",[d.model,d.dsm_id].filter(Boolean).join(" · ")));
     const identity=el("td"); identity.append(el("strong",d.bytes?(d.bytes/1e12).toFixed(2)+" TB":"—"),el("small",d.wwid,"mono"));
     const mount=el("td",d.name?"/volume1/"+d.name:t("noName"),"mono");
-    const state=el("td"); state.append(el("span",t(d.state),"badge "+d.state));
+    const state=el("td");
+    const preview=d.state==="available" && nativeDSM && (!serviceInfo?.installed || serviceInfo?.state!=="active" || serviceInfo.upgradeRequired);
+    if (needsFormat(d)) {
+      mount.textContent=t(d.layout);
+      state.append(el("span",t("needsFormat"),"badge attention"));
+      if (d.serial && d.fingerprint) {
+        const button=el("button",t("format"),"format-button");
+        button.disabled=busy || !!session?.legacy;
+        button.onclick=()=>ask("format",d);
+        state.append(button);
+      }
+    } else if (d.state==="available" && d.layout==="unknown") {
+      state.append(el("span",t("unknown"),"badge attention"));
+    } else if (preview) {
+      const button=el("button",t("inspect"),"secondary");
+      button.disabled=busy || !!session?.legacy;
+      button.title=t("inspectHint"); button.onclick=inspectFormat;
+      state.append(button);
+    } else state.append(el("span",t(d.state),"badge "+d.state));
     row.append(choice,device,identity,mount,state); rows.append(row);
   }
   $("total").textContent=disks.length;
-  for (const state of ["mounted","available","offline"]) $(state).textContent=disks.filter(d=>d.state===state || state==="mounted" && d.state==="attention").length;
+  for (const state of ["mounted","available","offline"]) $(state).textContent=disks.filter(d=>selectable(d) && d.state===state || state==="mounted" && d.state==="attention").length;
   actions();
 }
-function needsLogin(e) {
-  return [401,403].includes(e.status) || (!session && /^DSM (storage|pool|spare) inventory unavailable$/.test(e.message));
+// A DSM desktop session must stay in the browser. A preview cannot be used
+// by the privileged worker, which performs its own checks before each write.
+async function storageRead(api,method) {
+  const response=await fetch("/webapi/entry.cgi",{
+    method:"POST",cache:"no-store",credentials:"same-origin",redirect:"error",
+    headers:{"X-SYNO-TOKEN":await dsmToken()},
+    body:new URLSearchParams({api,method,version:"1"})
+  });
+  const result=await responseData(response);
+  if (!response.ok || !result.success || !result.data) {
+    throw Error(lang==="en"?"Could not verify DSM storage inventory.":"无法核对 DSM 存储清单。");
+  }
+  return result.data;
 }
-async function authenticateForList() {
-  return verifyCredentials(true,true);
+async function inventoryRequest(path,headers={}) {
+  if (!nativeDSM || (serviceInfo?.state==="active" && !serviceInfo.upgradeRequired)) {
+    return api(path,undefined,headers);
+  }
+  const preview={};
+  try {
+    preview.storage=await storageRead("SYNO.Storage.CGI.Storage","load_info");
+  } catch {
+    preview.disks=await storageRead("SYNO.Core.Storage.Disk","list");
+    preview.pools=await storageRead("SYNO.Core.Storage.Pool","list");
+  }
+  preview.spare=await storageRead("SYNO.Storage.CGI.Spare","list");
+  return api("preview/"+path,preview,headers);
 }
-async function refresh(statusKnown=false,prompt=true) {
+// A desktop session is borrowed. Only DSM can sign the user in or out.
+async function connectDesktop() {
+  let current;
+  try { current=await desktop("/desktop/session"); }
+  catch(e) {
+    if (![401,403].includes(e.status)) throw e;
+    signedOut();
+    throw Object.assign(Error(t("sessionLost")),{status:e.status});
+  }
+  if (session && (current.user!==session.user || current.csrf!==session.csrf)) {
+    signedOut();
+    throw Error(t("sessionLost"));
+  }
+  signedIn(current);
+}
+async function inspectFormat() {
+  if (busy || session?.legacy) return;
+  busy=true; render(); showError("");
+  try {
+    await connectDesktop();
+    if (await serviceStatus() || await verifyCredentials(false)) await refresh();
+  } catch(e) { showError(e.message); }
+  finally { busy=false; render(); }
+}
+async function refresh() {
+  $("format-status").hidden=true;
   $("refresh").disabled=true;
   try {
     showError("");
-    for (;;) {
+    for (let attempt=0;;attempt++) {
       try {
-        if (nativeDSM && statusKnown!==true) await serviceStatus();
-        disks=nativeDSM && !session ? await desktop("/desktop/disks") : await api("disks");
+        if (nativeDSM) {
+          if (!session) await connectDesktop();
+          await serviceStatus();
+        }
+        disks=await inventoryRequest("disks");
         break;
       } catch(e) {
-        // DSM replaces a desktop inventory 503 with its generic HTML error page.
-        if (!nativeDSM || !(needsLogin(e) || (!session && e.status===503 && serviceInfo))) throw e;
-        dsmTokenPromise=null;
+        if (!nativeDSM || ![401,403].includes(e.status)) throw e;
         signedOut();
-        if (!prompt || !await authenticateForList()) throw Error(lang==="en"?"Refresh to sign in and view disks.":"点击「刷新列表」重新授权查看硬盘。");
-        prompt=false; statusKnown=false;
+        if (attempt) throw Error(t("sessionLost"));
       }
     }
     selected.clear(); render();
@@ -217,12 +301,15 @@ async function refresh(statusKnown=false,prompt=true) {
   finally { $("refresh").disabled=false; }
 }
 $("logout").addEventListener("click",async()=>{
-  resetCredentials();
-  try { if (session) await api("logout",{}); } finally { signedOut(); serviceInfo=null; renderService(); await refresh(false,false); }
+  try { if (session) await api("logout",{}); }
+  catch(e) { showError(e.message); }
+  finally {
+    signedOut(); serviceInfo=null; disks=[]; selected.clear(); renderService(); render();
+  }
 });
 $("refresh").addEventListener("click",refresh);
 $("all").addEventListener("change",e=>{
-  selected.clear(); if (e.target.checked) disks.forEach(d=>selected.add(d.wwid)); render();
+  selected.clear(); if (e.target.checked) disks.filter(selectable).forEach(d=>selected.add(d.wwid)); render();
 });
 function nextName(base,used) {
   let name=base, i=1;
@@ -230,8 +317,10 @@ function nextName(base,used) {
   used.add(name.toLowerCase());
   return name;
 }
-async function ask(action) {
-  const targets=disks.filter(d=>selected.has(d.wwid) && (action==="enable"?d.state==="available":d.state!=="available"));
+async function ask(action,disk) {
+  const format=action==="format";
+  if (format && (!disk || !needsFormat(disk) || !disk.fingerprint || !disk.serial || session?.legacy)) return;
+  const targets=format?[disk]:disks.filter(d=>selectable(d) && selected.has(d.wwid) && (action==="enable"?d.state==="available":d.state!=="available"));
   if (!targets.length) return;
   if (busy) return;
   let suggestions={};
@@ -239,15 +328,21 @@ async function ask(action) {
     busy=true; $("refresh").disabled=true; showError(""); render(); toast(lang==="en"?"Reading volume labels…":"正在读取卷标…");
     try {
       const headers={"X-HC620-Selection":targets.map(d=>d.wwid).join(",")};
-      suggestions=nativeDSM && !session ? await desktop("/desktop/names",undefined,headers) : await api("names",undefined,headers);
+      suggestions=await inventoryRequest("names",headers);
     } catch(e) {
       if (e.status===401 || e.status===403) {showError(e.message);return;}
     } finally {busy=false; $("refresh").disabled=false; render(); toast("");}
   }
   pending={action,targets};
-  $("dialog-title").textContent=t(action==="enable"?"enableTitle":"disableTitle");
-  $("dialog-text").textContent=t(action==="enable"?"enableText":"disableText");
-  $("targets").replaceChildren(...targets.map(d=>el("li",diskLabel(d)+" · "+d.wwid)));
+  $("dialog-title").textContent=t(format?"format":action==="enable"?"enableTitle":"disableTitle");
+  $("dialog-text").textContent=t(format?"formatText":action==="enable"?"enableText":"disableText");
+  $("format-label").hidden=!format;
+  $("format-serial").value="";
+  $("accept").disabled=format;
+  $("accept").textContent=t(format?"erase":"confirm");
+  $("accept").classList.toggle("erase",format);
+  if (format) $("format-prompt").textContent=t("formatPrompt")(disk.serial);
+  $("targets").replaceChildren(...targets.map(d=>el("li",diskLabel(d)+" · "+d.wwid+(format?" · "+t(d.layout):""))));
   const fields=$("name-fields");
   fields.replaceChildren();
   $("targets").hidden=action==="enable";
@@ -278,9 +373,14 @@ $("enable").addEventListener("click",()=>ask("enable"));
 $("disable").addEventListener("click",()=>ask("disable"));
 $("cancel").addEventListener("click",()=>$("confirm").close());
 $("confirm").addEventListener("close",()=>{ pending=null; });
+$("format-serial").oninput=()=>{
+  if (pending?.action==="format") $("accept").disabled=$("format-serial").value!==pending.targets[0].serial;
+};
 $("accept").addEventListener("click",async()=>{
   if (!pending || busy) return;
   const {action,targets}=pending, user=$("share-user").value.trim();
+  const serial=$("format-serial").value;
+  if (action==="format" && (targets.length!==1 || !serial || serial!==targets[0].serial)) return;
   const names=Object.fromEntries([...$("name-fields").querySelectorAll("input")].map(n=>[n.dataset.wwid,n.value.trim()]));
   const used=new Set(disks.filter(d=>d.name).map(d=>d.name.toLowerCase()));
   for (const input of $("name-fields").querySelectorAll("input")) {
@@ -294,11 +394,14 @@ $("accept").addEventListener("click",async()=>{
   $("confirm").close();
   busy=true; render(); showError(""); toast(t("working"));
   try {
+    if (nativeDSM) await connectDesktop();
     const running=!nativeDSM || await serviceStatus();
     if (!running || !session || !cachedCredentials() || Date.now()>=grantUntil) {
-      if (!await verifyCredentials(running,false)) return;
+      if (!await verifyCredentials(running)) return;
     }
-    const job=await api("operations",{action,ids:targets.map(d=>d.wwid),user:user||session.user,names});
+    const job=await api("operations",action==="format"
+      ? {action,ids:[targets[0].wwid],serial,fingerprint:targets[0].fingerprint}
+      : {action,ids:targets.map(d=>d.wwid),user:user||session.user,names});
     await waitJob(job);
   } catch(e) { grantUntil=0; showError(e.message); }
   finally { busy=false; toast(""); render(); }
@@ -306,19 +409,18 @@ $("accept").addEventListener("click",async()=>{
 $("language").addEventListener("change",e=>{
   lang=e.target.value; try { localStorage.setItem("hc620-language",lang); } catch {} translate();
 });
-let desktopUser="", serviceInfo=null, grantUntil=0;
+let serviceInfo=null, grantUntil=0;
 function toast(message) {
   $("toast").textContent=message; $("toast").hidden=!message;
 }
-async function desktop(path,body,headers={}) {
+async function desktop(path,body) {
+  const headers={};
   const options={cache:"no-store",headers};
-  if (!body && !session) {
-    try { headers["X-SYNO-TOKEN"]=await dsmToken(); } catch { /* DSM may still accept its session cookie. */ }
-  }
+  try { headers["X-SYNO-TOKEN"]=await dsmToken(); } catch { /* Some DSM versions accept the session cookie alone. */ }
   if (body) {
     options.method="POST";
-    options.headers={"Content-Type":"application/json","X-Setup-Token":serviceInfo.token};
-    if (!session) options.headers["X-SYNO-TOKEN"]=await dsmToken();
+    headers["Content-Type"]="application/json";
+    headers["X-Setup-Token"]=serviceInfo.token;
     options.body=JSON.stringify(body);
   }
   const response=await fetch("api.cgi?path="+encodeURIComponent(path),options);
@@ -344,10 +446,9 @@ function renderService() {
 async function serviceStatus() {
   serviceInfo=await desktop("/service/status");
   renderService();
-  return serviceInfo.state==="active";
+  return serviceInfo.state==="active" && !serviceInfo.upgradeRequired;
 }
-// The password never leaves this page except for the existing login,
-// service or authorization requests. Never store OTP in a credential record.
+// Only SSH-backed authorization and service requests receive credentials.
 let saved=null, expiryTimer=null;
 const twoStepUsers=new Set();
 function deadline(duration) {
@@ -378,43 +479,36 @@ function remember(entry) {
   expiryTimer=setTimeout(forgetPassword,entry.until-Date.now());
 
 }
-async function verifyCredentials(running,readOnly) {
-  let entry=cachedCredentials(), message="", code="", grant=0;
-  let ask=!entry || twoStepUsers.has(entry.User);
+async function verifyCredentials(running) {
+  let entry=cachedCredentials(), message="";
+  let ask=!entry || twoStepUsers.has(entry.User) || serviceInfo?.upgradeRequired;
   for (;;) {
+    let code="";
     if (ask) {
-      const result=await credentials(running,readOnly,message,entry);
+      const result=await credentials(running,message,entry);
       if (!result) return false;
-      entry=result.entry;
-      code=result.code;
+      entry=result.entry; code=result.code;
       if (code) twoStepUsers.add(entry.User);
     }
-    // A code is for one authentication exchange, even within a batch.
-    function payload() {
-      const body={User:entry.User,Password:entry.Password,OTP:code};
-      code="";
-      return body;
-    }
+    if (!session || entry.User!==session.user) throw Error(t("sessionLost"));
     try {
       if (!running) {
-        const installed=serviceInfo.installed;
-        await desktop(installed?"/service/control":"/setup",installed?{...payload(),Action:"start"}:{...payload(),Confirm:true});
-        for (let i=0;i<20 && !await serviceStatus();i++) await new Promise(resolve=>setTimeout(resolve,500));
+        const start=serviceInfo.installed && !serviceInfo.upgradeRequired;
+        const body={User:entry.User,Password:entry.Password,OTP:code};
+        await desktop(start?"/service/control":"/setup",start?{...body,Action:"start"}:{...body,Confirm:true});
+        code="";
+        for (let i=0;i<20 && !await serviceStatus() && !serviceInfo.upgradeRequired;i++) await new Promise(resolve=>setTimeout(resolve,500));
         if (serviceInfo.state!=="active") throw Error(t("serviceStopped"));
+        if (serviceInfo.upgradeRequired) {
+          if (!start) throw Error(t("upgrade"));
+          ask=true; message=""; continue;
+        }
         running=true;
       }
-      if (readOnly || !session || session.user!==entry.User) {
-        if (!code && twoStepUsers.has(entry.User)) { ask=true; message=""; continue; }
-        signedIn(await api("login",payload()));
-      }
-      if (!readOnly) {
-        if (!code && twoStepUsers.has(entry.User)) { ask=true; message=""; continue; }
-        const {Password,OTP}=payload();
-        const result=await api("authorize",{Password,OTP});
-        grant=Date.parse(result.expires)-5000;
-      }
+      if (!code && twoStepUsers.has(entry.User)) { ask=true; message=""; continue; }
+      const result=await api("authorize",{Password:entry.Password,OTP:code});
       remember(entry);
-      grantUntil=saved?Math.min(grant,saved.until):0;
+      grantUntil=saved?Math.min(Date.parse(result.expires)-5000,saved.until):0;
       return true;
     } catch(e) {
       if (e.status!==401) throw e;
@@ -422,44 +516,34 @@ async function verifyCredentials(running,readOnly) {
       if (e.reason==="otp_required" || e.reason==="otp_invalid") {
         twoStepUsers.add(entry.User);
         message=e.reason==="otp_invalid"?t("badOTP"):"";
+      } else if (e.reason==="ssh_auth_failed") {
+        forgetPassword(); entry=null; message=t("sshFailed");
       } else {
-        forgetPassword(); entry=null;
-        message=t("badLogin");
+        signedOut(); throw Error(t("sessionLost"));
       }
     }
   }
 }
-function credentials(running,readOnly,error,entry,purpose) {
+function credentials(running,error,entry,purpose) {
   const dialog=$("service-dialog");
-  $("service-title").textContent=running?t("login"):serviceInfo.installed?t("serviceStart"):t("serviceSetup");
-  $("auth-hint").textContent=running?t("loginHint"):t("serviceAuth");
+  const upgrade=!running && serviceInfo.upgradeRequired;
+  $("service-title").textContent=running?t("login"):upgrade?t("upgrade"):serviceInfo.installed?t("serviceStart"):t("serviceSetup");
+  $("auth-hint").textContent=running?t("loginHint"):upgrade?t("upgradeHint"):t("serviceAuth");
   $("service-auth-error").textContent=error;
-  if (readOnly) {
-    $("service-title").textContent=lang==="en"?"View disks":"授权查看硬盘";
-    $("auth-hint").textContent=lang==="en"?"Sign in with a DSM administrator account to load the disk list.":"当前会话无法读取硬盘列表，请输入 DSM 管理员账号和密码。此次验证不会启动磁盘服务。";
-  }
   if (purpose) {
     $("service-title").textContent=t(purpose);
     $("auth-hint").textContent=t("serviceAuth");
   }
   const user=$("service-user"), password=$("service-password"), otp=$("service-otp");
-  const original=entry?.User || user.value || session?.user || desktopUser;
-  user.value=original;
+  user.value=session.user;
+  user.readOnly=true;
   password.value=entry?.Password || "";
   otp.value="";
   const duration=entry?.duration || "five";
   for (const option of ["once","five"]) $("save-"+option).checked=duration===option;
   const hint=$("auth-hint").textContent;
-  function updateOTP() {
-    otp.required=twoStepUsers.has(user.value.trim());
-    $("auth-hint").textContent=otp.required?t("otpHint"):hint;
-  }
-  user.oninput=()=>{
-    if (saved && user.value.trim()!==saved.User) forgetPassword();
-    password.value=otp.value="";
-    updateOTP();
-  };
-  updateOTP();
+  otp.required=twoStepUsers.has(user.value);
+  if (otp.required) $("auth-hint").textContent=hint+" "+t("otpHint");
   return new Promise(resolve=>{
     let result=null;
     $("service-form").onsubmit=e=>{
@@ -472,7 +556,6 @@ function credentials(running,readOnly,error,entry,purpose) {
     };
     dialog.onclose=()=>{
       $("service-password").value=$("service-otp").value="";
-      user.oninput=null;
       $("service-form").onsubmit=null;
       dialog.onclose=null;
       resolve(result);
@@ -506,34 +589,18 @@ $("remove-service").onclick=async()=>{
   let entry=cachedCredentials();
   async function request(revision) {
     let ask=!entry || twoStepUsers.has(entry.User), message="";
-    let loginNeeded=false, restored=false;
-    // Refresh the setup token and validate the session before sending credentials.
-    if (!session) dsmTokenPromise=null;
-    try { await serviceStatus(); }
-    catch(e) {
-      if (e.status!==401) throw e;
-      signedOut();
-      loginNeeded=true;
-    }
+    await connectDesktop();
+    await serviceStatus();
     for (;;) {
       let code="";
       if (ask) {
-        const result=await credentials(true,false,message,entry,revision?"removeService":"removePreview");
+        const result=await credentials(true,message,entry,revision?"removeService":"removePreview");
         if (!result) return null;
         entry=result.entry; code=result.code;
         if (code) twoStepUsers.add(entry.User);
       }
       toast(t(revision?"removing":"removePreview"));
       try {
-        if (loginNeeded) {
-          signedIn(await api("login",{User:entry.User,Password:entry.Password,OTP:code}));
-          loginNeeded=false;
-          restored=true;
-          remember(entry);
-          await serviceStatus();
-          // The login consumed this code. SSH must use a fresh one.
-          if (code || twoStepUsers.has(entry.User)) { ask=true; message=""; continue; }
-        }
         const action=revision?{Action:"remove",Confirm:true,Revision:revision}:{Action:"preview-removal"};
         const data=await desktop("/service/control",{...action,User:entry.User,Password:entry.Password,OTP:code});
         remember(entry);
@@ -542,18 +609,14 @@ $("remove-service").onclick=async()=>{
         if (e.status!==401) throw e;
         ask=true;
         if (e.reason==="session_required" || e.message==="DSM administrator login required") {
-          signedOut();
-          if (restored || revision) throw Error(t("sessionLost"));
-          loginNeeded=true;
-          ask=twoStepUsers.has(entry.User);
-          continue;
+          signedOut(); throw Error(t("sessionLost"));
         }
         if (["otp_required","otp_invalid"].includes(e.reason)) {
           twoStepUsers.add(entry.User);
           message=e.reason==="otp_invalid"?t("badOTP"):"";
         } else {
-          if (!loginNeeded && e.reason!=="ssh_auth_failed" && !e.message.includes("SSH")) throw e;
-          forgetPassword(); entry=null; message=t(loginNeeded?"badLogin":"sshFailed");
+          if (e.reason!=="ssh_auth_failed" && !e.message.includes("SSH")) throw e;
+          forgetPassword(); entry=null; message=t("sshFailed");
         }
       } finally { toast(""); }
     }
@@ -567,26 +630,17 @@ $("remove-service").onclick=async()=>{
     resetCredentials();
     status.textContent=t("removed");
     $("remove-service").hidden=true;
-    await refresh(false,false);
+    await refresh();
   } catch(e) {
     status.textContent=t("removeFailed")+" "+e.message;
-    await refresh(false,false);
+    await refresh();
   } finally { entry=null; busy=false; render(); }
 };
 async function startApplication() {
   translate();
-  if (nativeDSM) {
-    try {
-      const health=await desktop("/health");
-      desktopUser=health.user || "";
-      $("service-user").value=$("share-user").value=desktopUser;
-    } catch(e) {
-      if (!needsLogin(e)) throw e;
-      // The desktop account may be known even when it cannot list disks.
-      try { desktopUser=(await desktop("/desktop/identity")).user || ""; } catch { desktopUser=""; }
-    }
+  if (!nativeDSM) {
+    try { signedIn(await api("session")); } catch { signedOut(); }
   }
-  try { signedIn(await api("session")); } catch { signedOut(); }
   await refresh();
   if (session && (!nativeDSM || serviceInfo?.state==="active")) await resumeJob();
 }

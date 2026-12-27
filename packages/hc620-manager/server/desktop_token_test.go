@@ -1,39 +1,79 @@
 package main
 
 import (
-	"io"
+	"encoding/json"
+	"errors"
 	"net/http"
+	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
-func TestDesktopInventoryToken(t *testing.T) {
-	original := dsmClient
-	defer func() { dsmClient = original }()
-	for _, token := range []string{"desktop-token", ""} {
-		calls := 0
-		dsmClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-			if err := r.ParseForm(); err != nil {
-				t.Fatal(err)
+func TestWorkerUsesLocalInventory(t *testing.T) {
+	for _, fallback := range []bool{false, true} {
+		var calls []string
+		_, err := readInventory(func(api, method string) (json.RawMessage, error) {
+			calls = append(calls, api+"."+method)
+			if fallback && api == "SYNO.Storage.CGI.Storage" {
+				return nil, errors.New("unavailable")
 			}
-			header := r.Header.Get("X-SYNO-TOKEN")
-			var data string
-			if r.Form.Get("api") == "SYNO.API.Info" {
-				if header != "" || r.Form.Get("_sid") != "" {
-					t.Fatal("credentials in discovery")
-				}
-				data = `{"` + r.Form.Get("query") + `":{"path":"entry.cgi"}}`
-			} else {
-				if header != token || r.Form.Get("_sid") != "session" || r.URL.RawQuery != "" {
-					t.Fatal("wrong desktop credentials")
-				}
-				calls++
-				data = `{"disks":[],"storagePools":[],"hotSpares":[]}`
-			}
-			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"success":true,"data":` + data + `}`))}, nil
-		})}
-		if _, err := inventoryWithToken("session", token); err != nil || calls != 2 {
-			t.Fatal(err, calls)
+			return json.RawMessage(`{"disks":[],"storagePools":[],"hotSpares":[]}`), nil
+		})
+		expected := "SYNO.Storage.CGI.Storage.load_info,"
+		if fallback {
+			expected += "SYNO.Core.Storage.Disk.list,SYNO.Core.Storage.Pool.list,"
+		}
+		if err != nil || strings.Join(calls, ",") != expected+"SYNO.Storage.CGI.Spare.list" {
+			t.Fatal(calls, err)
 		}
 	}
+	if _, err := readInventory(func(api, method string) (json.RawMessage, error) {
+		return json.RawMessage(`{"disks":[],"storagePools":[]}`), nil
+	}); err == nil {
+		t.Fatal("accepted an incomplete spare inventory")
+	}
+}
+
+func TestPreviewIsReadOnlyAndRequiresDesktop(t *testing.T) {
+	const payload = `{"storage":{"disks":[],"storagePools":[]},"spare":{"hotSpares":[]}}`
+	for _, tc := range []struct {
+		user, csrf, body string
+		code             int
+	}{
+		{"admin", "csrf", payload, 200}, {"admin", "bad", payload, 403}, {"other", "csrf", payload, 401},
+		{"admin", "csrf", `{"storage":{"disks":[]}}`, 400},
+	} {
+		// A successful preview enumerates Linux SCSI devices. Authentication
+		// and malformed input must be rejected even on non-Linux hosts.
+		if _, err := os.Stat("/sys/class/scsi_device"); tc.code == 200 && os.IsNotExist(err) {
+			continue
+		}
+		g := gatewayState{bootstrap: true, adminCheck: func(string) bool { return true },
+			sessions: map[string]session{"local": {User: "admin", DesktopTag: "desktop", CSRF: "csrf", Expires: time.Now().Add(time.Minute)}}}
+		req := httptest.NewRequest("POST", "https://nas/api/preview/disks", strings.NewReader(tc.body))
+		req.Header.Set("Origin", "https://nas")
+		req.Header.Set("X-HC620-Desktop-Admin", tc.user)
+		req.Header.Set("X-CSRF-Token", tc.csrf)
+		req.Header.Set("X-HC620-Desktop-Tag", "desktop")
+		req.AddCookie(&http.Cookie{Name: "__Host-hc620", Value: "local"})
+		w := httptest.NewRecorder()
+		g.handle(w, req)
+		if w.Code != tc.code || g.sessions["local"].Grant != "" {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+}
+
+// Opt-in read-only check for the actual DSM CLI, without installing a service.
+func TestLocalDSMStorageRead(t *testing.T) {
+	if os.Getenv("HC620_TEST_DSM_READ") != "1" {
+		t.Skip("requires DSM administrator test host")
+	}
+	allowed, err := workerInventory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("verified %d available addresses via local DSM inventory", len(allowed))
 }

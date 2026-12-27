@@ -15,14 +15,14 @@ import (
 func TestAuthenticatedBatchWorkflow(t *testing.T) {
 	records := make(chan Job, 1)
 	worker := &Worker{jobs: map[string]*Job{},
-		verifyPassword: func(user, password, otp string) (string, error) {
+		verifyPassword: func(user, password, otp string) error {
 			if user != "operator" || password != "correct" {
-				return "", fmt.Errorf("invalid credentials")
+				return fmt.Errorf("invalid credentials")
 			}
-			return "temporary", nil
+			return nil
 		},
-		perform: func(op Operation, id, sid string) error {
-			if op.Actor != "operator" || sid != "dsm-sid" {
+		perform: func(op Operation, id string) error {
+			if op.Actor != "operator" {
 				return fmt.Errorf("invalid identity")
 			}
 			if id == "busy" {
@@ -33,15 +33,19 @@ func TestAuthenticatedBatchWorkflow(t *testing.T) {
 		record: func(job Job) { records <- job },
 	}
 	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.Header.Get("X-HC620-Session") != "binding" || r.Header.Get("X-DSM-SID") != "" || r.Header.Get("X-SYNO-TOKEN") != "" || r.Header.Get("Cookie") != "" {
+			t.Fatal("worker must receive only the independent application binding")
+		}
 		response := httptest.NewRecorder()
 		worker.handler().ServeHTTP(response, r)
 		return response.Result(), nil
 	})}
 	gateway := &gatewayState{
-		sessions: map[string]session{"token": {User: "operator", SID: "dsm-sid", CSRF: "csrf", Expires: time.Now().Add(time.Hour)}},
-		attempts: map[string][]time.Time{}, adminCheck: func(string) bool { return true }, client: client,
+		sessions:   map[string]session{"token": {User: "operator", DesktopTag: "dsm-sid", Binding: "binding", CSRF: "csrf", Expires: time.Now().Add(time.Hour)}},
+		adminCheck: func(string) bool { return true }, client: client,
 	}
 	authorize := httptest.NewRequest("POST", "https://nas:18443/api/authorize", strings.NewReader(`{"Password":"correct"}`))
+	authorize.Header.Set("X-HC620-Desktop-Tag", "dsm-sid")
 	authorize.AddCookie(&http.Cookie{Name: "__Host-hc620", Value: "token"})
 	authorize.Header.Set("Origin", "https://nas:18443")
 	authorize.Header.Set("X-CSRF-Token", "csrf")
@@ -51,6 +55,7 @@ func TestAuthenticatedBatchWorkflow(t *testing.T) {
 		t.Fatalf("authorization response: %d %s", authResult.Code, authResult.Body.String())
 	}
 	r := httptest.NewRequest("POST", "https://nas:18443/api/operations", strings.NewReader(`{"action":"enable","ids":["first","busy","last"],"user":"operator"}`))
+	r.Header.Set("X-HC620-Desktop-Tag", "dsm-sid")
 	r.AddCookie(&http.Cookie{Name: "__Host-hc620", Value: "token"})
 	r.Header.Set("Origin", "https://nas:18443")
 	r.Header.Set("X-CSRF-Token", "csrf")
@@ -72,6 +77,7 @@ func TestAuthenticatedBatchWorkflow(t *testing.T) {
 		t.Fatal("batch did not complete")
 	}
 	lookup := httptest.NewRequest("GET", "https://nas:18443/api/jobs/"+submitted.ID, nil)
+	lookup.Header.Set("X-HC620-Desktop-Tag", "dsm-sid")
 	lookup.AddCookie(&http.Cookie{Name: "__Host-hc620", Value: "token"})
 	result := httptest.NewRecorder()
 	gateway.handle(result, lookup)

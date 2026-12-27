@@ -24,11 +24,13 @@ import (
 const socket = "/run/hc620-manager.sock"
 
 type Operation struct {
-	Action string            `json:"action"`
-	IDs    []string          `json:"ids"`
-	User   string            `json:"user"`
-	Actor  string            `json:"actor"`
-	Names  map[string]string `json:"names,omitempty"`
+	Serial      string            `json:"serial,omitempty"`
+	Fingerprint string            `json:"fingerprint,omitempty"`
+	Action      string            `json:"action"`
+	IDs         []string          `json:"ids"`
+	User        string            `json:"user"`
+	Actor       string            `json:"actor"`
+	Names       map[string]string `json:"names,omitempty"`
 }
 type Result struct {
 	ID    string `json:"id"`
@@ -49,10 +51,10 @@ type Worker struct {
 	stopping       bool
 	quiesced       bool
 	starting       bool
-	perform        func(Operation, string, string) error
+	perform        func(Operation, string) error
 	record         func(Job)
 	grants         grantStore
-	verifyPassword func(string, string, string) (string, error)
+	verifyPassword func(string, string, string) error
 	packageUID     uint32
 }
 
@@ -84,8 +86,8 @@ func decode(r *http.Request, v any) error {
 	}
 	return nil
 }
-func performDisk(op Operation, id, sid string) error {
-	allowed, err := dsmAllowed(sid)
+func performDisk(op Operation, id string) error {
+	allowed, err := workerInventory()
 	if err != nil {
 		return err
 	}
@@ -100,8 +102,15 @@ func performDisk(op Operation, id, sid string) error {
 		}
 		return err
 	}
-	if info, confirmed := allowed[d.Address]; !confirmed || (info.WWID != "" && info.WWID != id) {
+	info, confirmed := allowed[d.Address]
+	if !confirmed || (info.WWID != "" && info.WWID != id) {
 		return fmt.Errorf("DSM has not confirmed this disk is unused")
+	}
+	if op.Action == "format" {
+		if info.Serial != op.Serial || !validFormatRequest(op) {
+			return fmt.Errorf("disk serial or confirmation mismatch")
+		}
+		return formatDisk(d, op)
 	}
 	if op.Action == "enable" {
 		return enableDisk(id, op.User, op.Names[id])
@@ -109,14 +118,14 @@ func performDisk(op Operation, id, sid string) error {
 	return disableDisk(id)
 }
 
-func (s *Worker) run(j *Job, op Operation, sid string) {
+func (s *Worker) run(j *Job, op Operation) {
 	perform := s.perform
 	if perform == nil {
 		perform = performDisk
 	}
 	// Only one job may change mounts at a time.
 	for _, id := range op.IDs {
-		err := perform(op, id, sid)
+		err := perform(op, id)
 		res := Result{ID: id}
 		if err != nil {
 			res.Error = err.Error()
@@ -288,7 +297,7 @@ func (s *Worker) handler() http.Handler {
 			}
 			reply(w, 200, map[string]bool{"ok": true})
 		case r.Method == "GET" && (r.URL.Path == "/disks" || r.URL.Path == "/names"):
-			allowed, err := inventoryWithToken(r.Header.Get("X-DSM-SID"), r.Header.Get("X-SYNO-TOKEN"))
+			allowed, err := workerInventory()
 			if err != nil {
 				failure(w, 503, err)
 				return
@@ -301,9 +310,9 @@ func (s *Worker) handler() http.Handler {
 			replyDisks(w, cfg, allowed, r)
 		case r.Method == "GET" && r.URL.Path == "/logs":
 			reply(w, 200, logs())
-		case r.Method == "POST" && r.URL.Path == "/authorize":
+		case r.Method == "POST" && r.URL.Path == "/authorize-ssh":
 			var body struct{ User, Password, OTP string }
-			if decode(r, &body) != nil || !validUser.MatchString(body.User) || body.Password == "" || r.Header.Get("X-DSM-SID") == "" {
+			if decode(r, &body) != nil || !validUser.MatchString(body.User) || body.Password == "" || r.Header.Get("X-HC620-Session") == "" {
 				failure(w, 400, fmt.Errorf("invalid authorization request"))
 				return
 			}
@@ -311,21 +320,23 @@ func (s *Worker) handler() http.Handler {
 				failure(w, 429, fmt.Errorf("try again later"))
 				return
 			}
-			verify := s.verifyPassword
-			if verify == nil {
-				verify = loginDSM
+			var err error
+			if s.verifyPassword == nil {
+				client, authErr := openAdminSSH(body.User, body.Password, body.OTP)
+				if authErr == nil {
+					client.Close()
+				}
+				err = authErr
+			} else {
+				err = s.verifyPassword(body.User, body.Password, body.OTP)
 			}
-			sid, err := verify(body.User, body.Password, body.OTP)
 			body.Password, body.OTP = "", ""
 			if err != nil {
 				authFailure(w, err, 401, fmt.Errorf("administrator verification failed"))
 				return
 			}
-			if s.verifyPassword == nil {
-				go logoutDSM(sid)
-			}
 			s.grants.clearAttempts(body.User)
-			token, expires, err := s.grants.issue(body.User, r.Header.Get("X-DSM-SID"), time.Now())
+			token, expires, err := s.grants.issue(body.User, r.Header.Get("X-HC620-Session"), time.Now())
 			if err != nil {
 				failure(w, 503, err)
 				return
@@ -355,7 +366,8 @@ func (s *Worker) handler() http.Handler {
 				failure(w, 400, err)
 				return
 			}
-			if (op.Action != "enable" && op.Action != "disable") || len(op.IDs) == 0 || len(op.IDs) > 64 ||
+			validAction := op.Action == "enable" || op.Action == "disable" || validFormatRequest(op)
+			if !validAction || len(op.IDs) == 0 || len(op.IDs) > 64 ||
 				!validUser.MatchString(op.Actor) || (op.Action == "enable" && !validUser.MatchString(op.User)) {
 				failure(w, 400, fmt.Errorf("invalid operation"))
 				return
@@ -380,7 +392,7 @@ func (s *Worker) handler() http.Handler {
 					return
 				}
 			}
-			if !s.grants.valid(r.Header.Get("X-Operation-Grant"), op.Actor, r.Header.Get("X-DSM-SID"), time.Now()) {
+			if !s.grants.valid(r.Header.Get("X-Operation-Grant"), op.Actor, r.Header.Get("X-HC620-Session"), time.Now()) {
 				failure(w, 403, fmt.Errorf("administrator verification required"))
 				return
 			}
@@ -401,7 +413,7 @@ func (s *Worker) handler() http.Handler {
 			s.jobs[j.ID] = j
 			reply(w, 202, j)
 			s.mu.Unlock()
-			go s.run(j, op, r.Header.Get("X-DSM-SID"))
+			go s.run(j, op)
 		case r.Method == "POST" && r.URL.Path == "/quiesce":
 			uid, ok := r.Context().Value(peerKey{}).(uint32)
 			if !ok || uid != 0 {
@@ -496,10 +508,10 @@ func serve() error {
 	if err = os.Chmod(webSocket, 0600); err != nil {
 		return err
 	}
-	if err = os.WriteFile("/run/hc620-manager-ui-v2", []byte("2\n"), 0644); err != nil {
+	if err = os.WriteFile(webMarker, []byte(workerProtocol+"\n"), 0644); err != nil {
 		return err
 	}
-	defer os.Remove("/run/hc620-manager-ui-v2")
+	defer os.Remove(webMarker)
 	webFile, err := webListener.(*net.UnixListener).File()
 	if err != nil {
 		return err
@@ -571,6 +583,12 @@ func replyDisks(w http.ResponseWriter, cfg map[string]Volume, allowed map[string
 	for _, d := range ds {
 		if info, confirmed := allowed[d.Address]; confirmed && (info.WWID == "" || info.WWID == d.WWID) {
 			d.Serial = info.Serial
+			if d.State == "available" && r.URL.Path == "/disks" {
+				d.Layout, d.Fingerprint = diskLayout(d)
+				if d.Fingerprint != "" && (!formatSerial.MatchString(d.Serial) || scsiSerial(scsiPath(d)) != d.Serial) {
+					d.Layout, d.Fingerprint = "unknown", ""
+				}
+			}
 			d.Slot, d.DSMID = info.Slot, info.ID
 			if d.Bytes == 0 {
 				d.Bytes = info.Bytes

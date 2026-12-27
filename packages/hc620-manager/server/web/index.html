@@ -59,6 +59,7 @@
           </div>
           <p id="removal-status" role="status"></p>
           <div class="notice"><span class="info">i</span><span data-text="filter"></span></div>
+          <p id="format-status" role="status" hidden></p>
           <p id="error" role="alert" hidden></p>
           <div class="panel">
             <div class="toolbar"><div><h2 data-text="list"></h2><small id="selected"></small></div>
@@ -77,6 +78,7 @@
   </div>
   <dialog id="confirm">
     <h2 id="dialog-title"></h2><p id="dialog-text"></p><ul id="targets"></ul>
+    <label id="format-label" hidden><span id="format-prompt"></span><input id="format-serial" autocomplete="off" spellcheck="false"></label>
     <div id="name-fields"></div>
     <label id="share-label"><span data-text="shareUser"></span><input id="share-user" autocomplete="off"></label>
     <div class="dialog-actions"><button id="cancel" class="secondary" data-text="cancel"></button><button id="accept" class="primary" data-text="confirm"></button></div>

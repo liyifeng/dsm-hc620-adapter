@@ -41,8 +41,7 @@ static int sd_probe(struct device *dev)
     source = span(source, '\n\tscsi_autopm_get_device(sdp);',
                   '\tSCSI_LOG_HLQUEUE(3, sdev_printk(KERN_INFO, sdp,', '''
 	if (sdp->type != TYPE_ZBC ||
-	    strncmp(sdp->vendor, "HGST    ", 8) ||
-	    strncmp(sdp->model, "HSH721414ALE6M4 ", 16))
+	    strncmp(sdp->vendor, "HGST    ", 8))
 		return -ENODEV;
 
 	scsi_autopm_get_device(sdp);

@@ -17,12 +17,11 @@ func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { retu
 func TestGatewayForwardsAuthenticatedActor(t *testing.T) {
 	called := false
 	g := &gatewayState{
-		sessions:   map[string]session{"token": {User: "operator", SID: "dsm-session", CSRF: "csrf", Expires: time.Now().Add(time.Hour)}},
-		attempts:   map[string][]time.Time{},
+		sessions:   map[string]session{"token": {User: "operator", DesktopTag: "dsm-session", Binding: "binding", CSRF: "csrf", Expires: time.Now().Add(time.Hour)}},
 		adminCheck: func(string) bool { return true },
 		client: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 			called = true
-			if r.URL.Path != "/operations" || r.Header.Get("X-DSM-SID") != "dsm-session" {
+			if r.URL.Path != "/operations" || r.Header.Get("X-HC620-Session") != "binding" {
 				t.Errorf("incorrect worker request: %s", r.URL.Path)
 			}
 			var op Operation
@@ -33,6 +32,7 @@ func TestGatewayForwardsAuthenticatedActor(t *testing.T) {
 		})},
 	}
 	r := httptest.NewRequest("POST", "https://nas:18443/api/operations", strings.NewReader(`{"action":"enable","ids":["abc"],"user":"operator","actor":"spoofed"}`))
+	r.Header.Set("X-HC620-Desktop-Tag", "dsm-session")
 	r.AddCookie(&http.Cookie{Name: "__Host-hc620", Value: "token"})
 	r.Header.Set("Origin", "https://nas:18443")
 	r.Header.Set("X-CSRF-Token", "csrf")
@@ -71,7 +71,7 @@ func TestPoolMembersAreBlocked(t *testing.T) {
 }
 
 func TestGatewayAuthorization(t *testing.T) {
-	g := &gatewayState{sessions: map[string]session{"token": {User: "admin", CSRF: "secret", Expires: time.Now().Add(time.Hour)}}, attempts: map[string][]time.Time{}, adminCheck: func(string) bool { return true }}
+	g := &gatewayState{sessions: map[string]session{"token": {User: "admin", DesktopTag: "desktop", CSRF: "secret", Expires: time.Now().Add(time.Hour)}}, adminCheck: func(string) bool { return true }}
 	cases := []struct {
 		method, path, origin, csrf string
 		cookie                     bool
@@ -87,6 +87,7 @@ func TestGatewayAuthorization(t *testing.T) {
 		r.Header.Set("Origin", c.origin)
 		r.Header.Set("X-CSRF-Token", c.csrf)
 		if c.cookie {
+			r.Header.Set("X-HC620-Desktop-Tag", "desktop")
 			r.AddCookie(&http.Cookie{Name: "__Host-hc620", Value: "token"})
 		}
 		w := httptest.NewRecorder()

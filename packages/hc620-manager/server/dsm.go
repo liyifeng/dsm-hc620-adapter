@@ -1,12 +1,11 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
-	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -14,96 +13,58 @@ import (
 	"time"
 )
 
-// DSM requests stay on loopback. Redirects are refused to keep credentials local.
-var dsmClient = &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-
-const dsmBase = "http://127.0.0.1:5000/webapi/"
-
-type dsmResponse struct {
-	Success bool            `json:"success"`
-	Data    json.RawMessage `json:"data"`
-	Error   json.RawMessage `json:"error"`
-}
-
-func dsmCall(api, method string, version int, sid string, extra url.Values) (json.RawMessage, error) {
-	return dsmCallWithToken(api, method, version, sid, extra, "")
-}
-func dsmCallWithToken(api, method string, version int, sid string, extra url.Values, token string) (json.RawMessage, error) {
-	params := url.Values{"api": {"SYNO.API.Info"}, "version": {"1"}, "method": {"query"}, "query": {api}}
-	resp, err := dsmClient.PostForm(dsmBase+"entry.cgi", params)
+// A desktop SID belongs to its browser. Reusing it from loopback invalidates
+// real DSM desktop sessions. Only the privileged worker runs these fixed reads.
+func localStorageRead(api, method string) (json.RawMessage, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "/usr/syno/bin/synowebapi", "--exec", "api="+api, "method="+method, "version=1")
+	cmd.Env = []string{"PATH=" + commandPath, "LC_ALL=C"}
+	out, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("DSM API unavailable")
+		return nil, fmt.Errorf("DSM read failed: %s.%s", api, method)
 	}
-	var info dsmResponse
-	err = json.NewDecoder(io.LimitReader(resp.Body, 1024*1024)).Decode(&info)
-	resp.Body.Close()
-	if err != nil || !info.Success {
-		return nil, fmt.Errorf("DSM API discovery failed")
+	var result struct {
+		Success bool            `json:"success"`
+		Data    json.RawMessage `json:"data"`
 	}
-	var paths map[string]struct {
-		Path string `json:"path"`
-	}
-	if json.Unmarshal(info.Data, &paths) != nil {
-		return nil, fmt.Errorf("invalid DSM API discovery")
-	}
-	p, ok := paths[api]
-	if !ok || !regexp.MustCompile(`^[A-Za-z0-9_.-]+\.cgi$`).MatchString(p.Path) || filepath.Base(p.Path) != p.Path {
-		return nil, fmt.Errorf("DSM API unavailable: %s", api)
-	}
-	if extra == nil {
-		extra = url.Values{}
-	}
-	extra.Set("api", api)
-	extra.Set("method", method)
-	extra.Set("version", fmt.Sprint(version))
-	if sid != "" {
-		extra.Set("_sid", sid)
-	}
-	req, err := http.NewRequest(http.MethodPost, dsmBase+p.Path, strings.NewReader(extra.Encode()))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	if token != "" && sid != "" {
-		req.Header.Set("X-SYNO-TOKEN", token)
-	}
-	resp, err = dsmClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("DSM request failed")
-	}
-	defer resp.Body.Close()
-	var result dsmResponse
-	if json.NewDecoder(io.LimitReader(resp.Body, 16*1024*1024)).Decode(&result) != nil || !result.Success {
-		if challenge := loginChallenge(api, method, result.Error); challenge != nil {
-			return nil, challenge
-		}
+	if json.Unmarshal(out, &result) != nil || !result.Success || len(result.Data) == 0 {
 		return nil, fmt.Errorf("DSM rejected %s.%s", api, method)
 	}
 	return result.Data, nil
 }
-func loginDSM(user, password, otp string) (string, error) {
-	if !validUser.MatchString(user) || password == "" {
-		return "", fmt.Errorf("invalid login")
-	}
-	values := url.Values{"account": {user}, "passwd": {password}, "session": {"HC620Manager"}, "format": {"sid"}}
-	if otp != "" {
-		values.Set("otp_code", otp)
-	}
-	data, err := dsmCall("SYNO.API.Auth", "login", 6, "", values)
+
+type storageSnapshot struct {
+	Storage json.RawMessage `json:"storage"`
+	Disks   json.RawMessage `json:"disks"`
+	Pools   json.RawMessage `json:"pools"`
+	Spare   json.RawMessage `json:"spare"`
+}
+
+func workerInventory() (map[string]diskInfo, error) {
+	return readInventory(localStorageRead)
+}
+
+func readInventory(readAPI func(string, string) (json.RawMessage, error)) (map[string]diskInfo, error) {
+	var doc storageSnapshot
+	var err error
+	doc.Storage, err = readAPI("SYNO.Storage.CGI.Storage", "load_info")
 	if err != nil {
-		return "", err
+		doc.Storage = nil
+		doc.Disks, err = readAPI("SYNO.Core.Storage.Disk", "list")
+		if err != nil {
+			return nil, err
+		}
+		doc.Pools, err = readAPI("SYNO.Core.Storage.Pool", "list")
+		if err != nil {
+			return nil, err
+		}
 	}
-	var session struct {
-		SID string `json:"sid"`
+	doc.Spare, err = readAPI("SYNO.Storage.CGI.Spare", "list")
+	if err != nil {
+		return nil, err
 	}
-	if json.Unmarshal(data, &session) != nil || session.SID == "" {
-		return "", fmt.Errorf("DSM did not issue a session")
-	}
-	if !localAdmin(user) {
-		logoutDSM(session.SID)
-		return "", fmt.Errorf("local administrator required")
-	}
-	return session.SID, nil
+	return doc.allowed()
 }
 
 func localAdmin(user string) bool {
@@ -118,9 +79,6 @@ func localAdmin(user string) bool {
 		}
 	}
 	return err == nil && admin
-}
-func logoutDSM(sid string) {
-	_, _ = dsmCall("SYNO.API.Auth", "logout", 6, sid, url.Values{"session": {"HC620Manager"}})
 }
 
 var diskIDPattern = regexp.MustCompile(`^(sata|sas|sd|nvme|hc620_)[a-zA-Z0-9_]+$`)
@@ -189,18 +147,12 @@ func collectDiskIDs(raw json.RawMessage, blocked map[string]bool) {
 // DSM-listed disks require explicit unused status. A TYPE_ZBC device without
 // a standard block node can be absent from DSM entirely (see addZonedDisks).
 // Resolve DSM disk IDs through sysfs to the SCSI address used by inventory.
-func dsmAllowed(sid string) (map[string]diskInfo, error) {
-	return inventoryWithToken(sid, "")
-}
-func inventoryWithToken(sid, token string) (map[string]diskInfo, error) {
-	if sid == "" {
-		return nil, fmt.Errorf("DSM session required")
-	}
-	data, err := dsmCallWithToken("SYNO.Storage.CGI.Storage", "load_info", 1, sid, nil, token)
+func (input storageSnapshot) allowed() (map[string]diskInfo, error) {
+	data := input.Storage
 	var records []map[string]json.RawMessage
 	blocked := map[string]bool{}
 	var snapshot []byte
-	if err == nil {
+	if len(data) > 0 {
 		var doc map[string]json.RawMessage
 		if json.Unmarshal(data, &doc) != nil || json.Unmarshal(doc["disks"], &records) != nil || !jsonArray(doc["disks"]) ||
 			!jsonArray(doc["storagePools"]) {
@@ -211,28 +163,19 @@ func inventoryWithToken(sid, token string) (map[string]diskInfo, error) {
 			collectDiskIDs(doc[key], blocked)
 		}
 	} else {
-		data, err = dsmCallWithToken("SYNO.Core.Storage.Disk", "list", 1, sid, nil, token)
-		if err != nil {
-			return nil, fmt.Errorf("DSM storage inventory unavailable")
-		}
+		data = input.Disks
 		var doc map[string]json.RawMessage
 		if json.Unmarshal(data, &doc) != nil || json.Unmarshal(doc["disks"], &records) != nil || !jsonArray(doc["disks"]) {
 			return nil, fmt.Errorf("unrecognized DSM disk inventory")
 		}
-		pool, e := dsmCallWithToken("SYNO.Core.Storage.Pool", "list", 1, sid, nil, token)
-		if e != nil {
-			return nil, fmt.Errorf("DSM pool inventory unavailable")
-		}
+		pool := input.Pools
 		var pools map[string]json.RawMessage
 		if json.Unmarshal(pool, &pools) != nil || !jsonArray(pools["storagePools"]) {
 			return nil, fmt.Errorf("unrecognized DSM pool inventory")
 		}
 		collectDiskIDs(pools["storagePools"], blocked)
 	}
-	spare, e := dsmCallWithToken("SYNO.Storage.CGI.Spare", "list", 1, sid, nil, token)
-	if e != nil {
-		return nil, fmt.Errorf("DSM spare inventory unavailable")
-	}
+	spare := input.Spare
 	var spares map[string]json.RawMessage
 	if json.Unmarshal(spare, &spares) != nil || !jsonArray(spares["hotSpares"]) {
 		return nil, fmt.Errorf("unrecognized DSM spare inventory")
@@ -359,7 +302,7 @@ func zonedIdentityAbsent(serial, id, snapshot string) bool {
 		return false
 	}
 	snapshot = strings.ToLower(snapshot)
-	return !strings.Contains(snapshot, strings.ToLower(serial)) && !strings.Contains(snapshot, strings.ToLower(id[4:])) && !strings.Contains(snapshot, "hsh721414ale6m4")
+	return !strings.Contains(snapshot, strings.ToLower(serial)) && !strings.Contains(snapshot, strings.ToLower(id[4:]))
 }
 
 func dedicatedZonedDevice(base string) bool {

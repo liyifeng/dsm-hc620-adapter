@@ -77,6 +77,9 @@ func bootstrapStart() error {
 
 func setupWebSocket() string { return filepath.Join(bootstrapDir(), "setup-web.sock") }
 
+// Require the worker that cleans empty DSM metadata directories on disable.
+const workerProtocol = "6"
+
 func installOverSSH(user, password, otp string, archive []byte, beforeStart func()) error {
 	if !validUser.MatchString(user) || password == "" {
 		return fmt.Errorf("invalid administrator credentials")
@@ -96,8 +99,7 @@ func installOverSSH(user, password, otp string, archive []byte, beforeStart func
 	defer conn.Close()
 	_, binaryErr := os.Stat("/usr/local/lib/hc620-manager/bin/hc620-manager")
 	_, unitErr := os.Stat("/usr/local/lib/systemd/system/hc620-manager.service")
-	_, uiErr := os.Stat("/run/hc620-manager-ui-v2")
-	return runSSHSetup(conn, key, user, password, otp, archive, beforeStart, binaryErr == nil && unitErr == nil && uiErr == nil)
+	return runSSHSetup(conn, key, user, password, otp, archive, beforeStart, binaryErr == nil && unitErr == nil && read(webMarker) == workerProtocol)
 }
 
 func runSSHSetup(conn net.Conn, key ssh.PublicKey, user, password, otp string, archive []byte, beforeStart func(), installed bool) error {
@@ -115,8 +117,7 @@ func runSSHSetup(conn net.Conn, key ssh.PublicKey, user, password, otp string, a
 		session.Stdin = io.MultiReader(strings.NewReader(password+"\n"), bytes.NewReader(archive))
 		command := `sudo -k -S -p '' /bin/sh -c 'umask 077; d=$(mktemp -d /root/hc620-setup.XXXXXX) || exit 1; if tar -xzf - -C "$d"; then
 if [ -d /usr/local/lib/hc620-manager ]; then
-if [ -n "$(find /usr/local/etc/hc620-manager/volumes -name "*.conf" -type f -print -quit 2>/dev/null)" ] || [ -e /run/hc620-manager-modules ]; then rc=1
-else systemctl stop hc620-manager.service && sh "$d/upgrade.sh"; rc=$?; fi
+sh "$d/upgrade.sh"; rc=$?
 else sh "$d/install.sh" --defer-start; rc=$?; fi
 else rc=1; fi; rm -rf "$d"; exit "$rc"'`
 		err = session.Run(command)
@@ -322,7 +323,7 @@ func bootstrapServe() error {
 				state = "paused"
 			}
 		}
-		reply(w, 200, map[string]any{"installed": installed, "state": state, "token": token, "cleanupNeeded": serviceResidue() != nil})
+		reply(w, 200, map[string]any{"installed": installed, "state": state, "upgradeRequired": state == "active" && read(webMarker) != workerProtocol, "token": token, "cleanupNeeded": serviceResidue() != nil})
 	})
 	mux.HandleFunc("/service/control", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "POST" || !sameOrigin(r) || r.Header.Get("X-Setup-Token") != token {
@@ -418,10 +419,14 @@ document.getElementById("form").addEventListener("submit",async e=>{
 </script></html>`
 
 // Only the private CGI bridge supplies the verified desktop identity.
-// The package login remains available before the root service is installed.
+// An application session is bound to the same desktop cookie.
 func bootstrapAccess(g *gatewayState, mux http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/api/") {
+			g.handle(w, r)
+			return
+		}
+		if r.URL.Path == "/desktop/session" {
 			g.handle(w, r)
 			return
 		}

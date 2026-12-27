@@ -25,23 +25,23 @@ type sgReadHeader struct {
 	Duration, Info                   uint32
 }
 
-func deviceLabel(d Disk) (string, bool) {
+func withDiskReader(d Disk, inspect func(blockReader)) {
 	base := filepath.Join("/sys/class/scsi_device", d.Address, "device")
 	sg := entries(filepath.Join(base, "scsi_generic"))
 	if len(sg) != 1 || !regexp.MustCompile(`^sg[0-9]+$`).MatchString(sg[0].Name()) {
-		return "", false
+		return
 	}
 	name := sg[0].Name()
 	f, err := os.OpenFile("/dev/"+name, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
 	if err != nil {
-		return "", false
+		return
 	}
 	defer f.Close()
 	st, err := f.Stat()
 	if err != nil || st.Mode()&os.ModeCharDevice == 0 || read("/sys/class/scsi_generic/"+name+"/device/wwid") != d.WWID {
-		return "", false
+		return
 	}
-	return zonedLabel(func(block uint64) []byte {
+	inspect(func(block uint64) []byte {
 		var cdb [16]byte
 		cdb[0] = 0x88
 		binary.BigEndian.PutUint64(cdb[2:], block*8)

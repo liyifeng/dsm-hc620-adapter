@@ -23,24 +23,24 @@ func TestGrantBoundToIdentityAndFiveMinutes(t *testing.T) {
 }
 
 func TestAuthorizationRequiresPassword(t *testing.T) {
-	w := &Worker{jobs: map[string]*Job{}, verifyPassword: func(user, password, otp string) (string, error) {
+	w := &Worker{jobs: map[string]*Job{}, verifyPassword: func(user, password, otp string) error {
 		if user != "admin" || password != "correct" {
-			return "", fmt.Errorf("rejected")
+			return fmt.Errorf("rejected")
 		}
-		return "temporary", nil
+		return nil
 	}}
 	request := func(path, body, grant string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest("POST", path, strings.NewReader(body))
-		r.Header.Set("X-DSM-SID", "sid")
+		r.Header.Set("X-HC620-Session", "sid")
 		r.Header.Set("X-Operation-Grant", grant)
 		out := httptest.NewRecorder()
 		w.handler().ServeHTTP(out, r)
 		return out
 	}
-	if out := request("/authorize", `{"User":"admin","Password":"wrong"}`, ""); out.Code != 401 {
+	if out := request("/authorize-ssh", `{"User":"admin","Password":"wrong"}`, ""); out.Code != 401 {
 		t.Fatal(out.Code)
 	}
-	out := request("/authorize", `{"User":"admin","Password":"correct"}`, "")
+	out := request("/authorize-ssh", `{"User":"admin","Password":"correct"}`, "")
 	var grant struct {
 		Grant string `json:"grant"`
 	}

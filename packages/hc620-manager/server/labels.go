@@ -17,7 +17,12 @@ const zoneBlocks = 65536
 
 type blockReader func(uint64) []byte
 
-func zonedLabel(readBlock blockReader) (string, bool) {
+func deviceLabel(d Disk) (label string, ok bool) {
+	withDiskReader(d, func(read blockReader) { label, ok = zonedLabel(read) })
+	return
+}
+
+func metadataBase(readBlock blockReader) (uint64, bool) {
 	le := binary.LittleEndian
 	var base, gen uint64
 	found := false
@@ -39,6 +44,12 @@ func zonedLabel(readBlock blockReader) (string, bool) {
 			base, gen, found = offset, g, true
 		}
 	}
+	return base, found
+}
+
+func zonedLabel(readBlock blockReader) (string, bool) {
+	le := binary.LittleEndian
+	base, found := metadataBase(readBlock)
 	if !found {
 		return "", false
 	}

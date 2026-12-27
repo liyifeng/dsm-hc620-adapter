@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"io"
 	"net"
@@ -14,6 +15,12 @@ import (
 )
 
 const gatewaySocket = "/run/hc620-manager-web.sock"
+
+const maxPreviewBytes = 2 << 20
+
+func isPreview(path string) bool {
+	return path == "/api/preview/disks" || path == "/api/preview/names"
+}
 
 func dsmCGIUser() (string, error) {
 	cmd := exec.Command("/usr/syno/synoman/webman/modules/authenticate.cgi")
@@ -30,6 +37,17 @@ func dsmCGIUser() (string, error) {
 	return user, nil
 }
 
+// The gateway only needs to detect a change of desktop session. Keep the
+// original DSM cookies and SynoToken inside the authenticated CGI request.
+func bindDesktop(req, r *http.Request) {
+	if cookie, err := r.Cookie("id"); err == nil && cookie.Value != "" {
+		req.Header.Set("X-HC620-Desktop-Tag", fmt.Sprintf("%x", sha256.Sum256([]byte(cookie.Value))))
+	}
+	if cookie, err := r.Cookie(sessionCookieName(req)); err == nil {
+		req.AddCookie(cookie)
+	}
+}
+
 // DSM serves this CGI on the same origin as its desktop application.
 // Only the fixed application routes are forwarded to local Unix sockets.
 func cgiBridge(w http.ResponseWriter, r *http.Request) {
@@ -44,77 +62,40 @@ func cgiBridge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path := r.URL.Query().Get("path")
-	var user string
-	if !strings.HasPrefix(path, "/api/") {
-		identity, _ := dsmCGIUser()
-		if identity != "" && localAdmin(identity) {
-			user = identity
-		}
-		if path == "/desktop/identity" && r.Method == "GET" {
-			reply(w, 200, map[string]string{"user": identity})
-			return
-		}
-		if user == "" && strings.HasPrefix(path, "/desktop/") {
-			failure(w, 401, fmt.Errorf("DSM administrator login required"))
-			return
-		}
+	user, _ := dsmCGIUser()
+	if !localAdmin(user) {
+		failure(w, 401, fmt.Errorf("DSM administrator login required"))
+		return
 	}
-	var socketPath string
-	// Read-only desktop requests use the already authenticated DSM session.
-	var desktopSID string
-	if (path == "/desktop/disks" || path == "/desktop/names") && r.Method == "GET" {
-		cookie, err := r.Cookie("id")
-		if err != nil || cookie.Value == "" {
-			failure(w, 401, fmt.Errorf("DSM session required"))
-			return
-		}
-		desktopSID = cookie.Value
-		path = strings.TrimPrefix(path, "/desktop")
-		if rootRequest("/package-status") != nil {
-			allowed, err := inventoryWithToken(desktopSID, r.Header.Get("X-SYNO-TOKEN"))
-			if err != nil {
-				failure(w, 503, err)
-				return
-			}
-			r.URL.Path = path
-			replyDisks(w, nil, allowed, r)
-			return
-		}
-		socketPath = socket
-	} else if path == "/desktop/logs" && r.Method == "GET" {
-		socketPath, path = socket, "/logs"
-	} else if ((path == "/" || path == "/health" || path == "/service/status") && r.Method == "GET") ||
+	socketPath := setupWebSocket()
+	if !(((path == "/" || path == "/health" || path == "/service/status" || path == "/desktop/session") && r.Method == "GET") ||
 		((path == "/setup" || path == "/service/control") && r.Method == "POST") ||
-		(strings.HasPrefix(path, "/api/") && (r.Method == "GET" || r.Method == "POST") && !strings.ContainsAny(path, "?#%") && !strings.Contains(path, "..")) {
-		socketPath = setupWebSocket()
-	} else {
+		(strings.HasPrefix(path, "/api/") && (r.Method == "GET" || r.Method == "POST") && !strings.ContainsAny(path, "?#%") && !strings.Contains(path, ".."))) {
 		failure(w, 404, fmt.Errorf("not found"))
 		return
 	}
-	if r.ContentLength > 16384 {
+	limit := int64(16384)
+	if isPreview(path) {
+		limit = maxPreviewBytes
+	}
+	if r.ContentLength > limit {
 		failure(w, 413, fmt.Errorf("request too large"))
 		return
 	}
-	req, err := http.NewRequestWithContext(r.Context(), r.Method, "http://localhost"+path, io.LimitReader(r.Body, 16384))
+	req, err := http.NewRequestWithContext(r.Context(), r.Method, "http://localhost"+path, io.LimitReader(r.Body, limit+1))
 	if err != nil {
 		failure(w, 400, err)
 		return
 	}
 	req.Host = r.Host
-	if user != "" {
-		req.Header.Set("X-HC620-Desktop-Admin", user)
-	}
-	if desktopSID != "" {
-		req.Header.Set("X-DSM-SID", desktopSID)
-		req.Header.Set("X-SYNO-TOKEN", r.Header.Get("X-SYNO-TOKEN"))
-	}
-	for _, name := range []string{"Content-Type", "Origin", "Cookie", "X-CSRF-Token", "X-Setup-Token", "Sec-Fetch-Site", "X-HC620-Selection"} {
+	req.Header.Set("X-HC620-Desktop-Admin", user)
+	req.Header.Set("X-HC620-Scheme", scheme)
+	bindDesktop(req, r)
+	for _, name := range []string{"Content-Type", "Origin", "X-CSRF-Token", "X-Setup-Token", "Sec-Fetch-Site", "X-HC620-Selection"} {
 		if v := r.Header.Get(name); v != "" {
 			req.Header.Set(name, v)
 		}
 	}
-	req.Header.Set("X-HC620-Scheme", scheme)
-	req.Header.Set("X-HC620-Client", net.JoinHostPort(os.Getenv("REMOTE_ADDR"), "0"))
 	tr := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", socketPath)
 	}}
@@ -125,9 +106,15 @@ func cgiBridge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer resp.Body.Close()
-	for _, name := range []string{"Content-Type", "Content-Security-Policy", "X-Frame-Options", "Referrer-Policy", "Set-Cookie"} {
+	for _, name := range []string{"Content-Type", "Content-Security-Policy", "X-Frame-Options", "Referrer-Policy"} {
 		for _, v := range resp.Header.Values(name) {
 			w.Header().Add(name, v)
+		}
+	}
+	// The CGI shares DSM's origin. Only the application cookie may be changed.
+	for _, cookie := range resp.Cookies() {
+		if cookie.Name == sessionCookieName(req) {
+			http.SetCookie(w, cookie)
 		}
 	}
 	w.WriteHeader(resp.StatusCode)

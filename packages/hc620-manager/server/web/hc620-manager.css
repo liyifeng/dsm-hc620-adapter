@@ -146,3 +146,9 @@ html#hc620-manager #remove-service:hover{background:#593540;color:white}
 html#hc620-manager #removal-confirm{background:#af283c;color:white;border:0;border-radius:6px;padding:9px 16px}
 html#hc620-manager #removal-status:not(:empty){margin:0 0 14px;overflow-wrap:anywhere}
 html#hc620-manager #removal-volumes{overflow-wrap:anywhere;max-height:35vh;overflow:auto}
+html#hc620-manager .format-button{display:block;margin-top:6px;background:white;border:1px solid #d7a29e;border-radius:6px;padding:5px 10px;color:#a42d22;font-size:13px}
+html#hc620-manager .format-button:hover{background:#fff3f1}
+html#hc620-manager #format-label{display:block;font-weight:600;color:#8d2920;margin-top:16px}
+html#hc620-manager #format-serial{display:block;width:100%;font:15px monospace;cursor:text;padding:10px;border-radius:6px;border:1px solid #d7a29e;margin-top:8px}
+html#hc620-manager #accept.erase{background:#b62c26;color:white;border-color:#b62c26}
+html#hc620-manager #format-status{background:#e1f4eb;color:#146145;padding:12px 16px;border-radius:8px}

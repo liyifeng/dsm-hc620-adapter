@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"syscall"
 )
@@ -264,8 +265,16 @@ func enableDisk(id, user, requestedName string) (retErr error) {
 	if _, ok := cfg[id]; ok {
 		return fmt.Errorf("already enabled")
 	}
-	if _, err = requireDisk(id, cfg); err != nil {
+	d, err := requireDisk(id, cfg)
+	if err != nil {
 		return err
+	}
+	switch layout, _ := diskLayout(d); layout {
+	case "dmz":
+	case "native", "blank":
+		return fmt.Errorf("该盘需要初始格式化，请刷新列表并确认已备份。Initialization required after backup.")
+	default:
+		return fmt.Errorf("无法确认 dm-zoned 卷，请检查磁盘。Unrecognized disk layout.")
 	}
 	if err = checkRuntime(); err != nil {
 		return err
@@ -380,48 +389,96 @@ func disableDisk(id string) error {
 		if !ownedShare(info, v) {
 			return fmt.Errorf("share ownership changed; manual review required")
 		}
-		if _, err = command("synoshare", "--del", "FALSE", v.Name); err != nil {
-			return err
-		}
-	}
-	if e != nil {
-		if err = localCleanup().checkAbsent(v); err != nil {
-			return err
-		}
+	} else if err = localCleanup().checkAbsent(v); err != nil {
+		return err
 	}
 	if _, err = command(mounter, "unguard", id); err != nil {
 		return err
 	}
+	// Remove the empty mountpoint before deleting the DSM share record. With
+	// synoshare --del FALSE, DSM can recreate a share at startup if its path
+	// still exists when DSM scans shared folders.
+	if err = removeEmptyMountDir("/volume1", v.Name); err != nil {
+		return err
+	}
+	if e == nil {
+		if _, err = command("synoshare", "--del", "FALSE", v.Name); err != nil {
+			return err
+		}
+	}
+	// synoshare may recreate the path while removing the share. Check it again
+	// so a successful disable never leaves a directory DSM can restore later.
 	if err = removeEmptyMountDir("/volume1", v.Name); err != nil {
 		return err
 	}
 	return os.Remove(filepath.Join(volumeDir, id+".conf"))
 }
 
-// Remove only the empty directory left behind after unmounting. Never follow
-// or remove a replacement symlink, and never recurse into user data.
+// Keep the same allowlist as prepare_guard in hc620-sa6400-direct. DSM may
+// create this empty skeleton on /volume1 underneath the offline guard.
 func removeEmptyMountDir(root, name string) error {
 	if !validName(name) {
 		return fmt.Errorf("invalid mount directory")
 	}
 	path := filepath.Join(root, name)
-	info, err := os.Lstat(path)
-	if os.IsNotExist(err) {
+	err := removeGuardDir(path, 0)
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, syscall.ENOTEMPTY), errors.Is(err, syscall.EEXIST):
+		return fmt.Errorf("挂载目录非空，已保留其中内容 / mount directory is not empty; contents were preserved: %s", path)
+	case errors.Is(err, syscall.ENOTDIR), errors.Is(err, syscall.ELOOP):
+		return fmt.Errorf("挂载目录路径类型已变化，未删除 / mount directory path changed; preserved: %s", path)
+	default:
+		return fmt.Errorf("cannot clean mount directory %s: %w", path, err)
+	}
+}
+
+// Rmdir cannot unlink files or symlinks. A live mount returns EBUSY, so we
+// never descend into it. Only the two known levels may contain subdirectories.
+func removeGuardDir(path string, depth int) error {
+	err := syscall.Rmdir(path)
+	if err == nil || err == syscall.ENOENT {
+		return nil
+	}
+	if depth >= 2 || (err != syscall.ENOTEMPTY && err != syscall.EEXIST) {
+		return err
+	}
+
+	dir, err := os.OpenFile(path, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
+	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-		return fmt.Errorf("挂载目录路径类型已变化，未删除 / mount directory path changed; preserved: %s", path)
+	defer dir.Close()
+	// Pin each parent on DSM so a concurrent rename or symlink replacement
+	// cannot redirect child removal into another directory.
+	parent := path
+	if runtime.GOOS == "linux" {
+		parent = fmt.Sprintf("/proc/self/fd/%d", dir.Fd())
 	}
-	if err = os.Remove(path); err != nil {
-		if errors.Is(err, syscall.ENOTEMPTY) || errors.Is(err, syscall.EEXIST) {
-			return fmt.Errorf("挂载目录非空，已保留其中内容 / mount directory is not empty; contents were preserved: %s", path)
-		}
+	entries, err := dir.ReadDir(3)
+	if err != nil && err != io.EOF {
 		return err
 	}
-	return nil
+	for _, entry := range entries {
+		name := entry.Name()
+		allowed := depth == 0 && name == "@eaDir" || depth == 1 && (name == "@tmp" || name == "@unlink")
+		if !allowed || !entry.IsDir() {
+			return syscall.ENOTEMPTY
+		}
+	}
+	for _, entry := range entries {
+		if err = removeGuardDir(filepath.Join(parent, entry.Name()), depth+1); err != nil {
+			return err
+		}
+	}
+	if err = syscall.Rmdir(path); err == syscall.ENOENT {
+		return nil
+	}
+	return err
 }
 
 func restore() error {

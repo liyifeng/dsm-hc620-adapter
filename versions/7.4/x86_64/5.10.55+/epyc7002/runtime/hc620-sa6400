@@ -33,8 +33,7 @@ find_device() {
         found=$candidate
     done
     [ -n "$found" ] || fail "HC620 $wanted is absent"
-    [ "$(awk '{$1=$1; print}' "$found/model")" = HSH721414ALE6M4 ] &&
-        [ "$(awk '{$1=$1; print}' "$found/vendor")" = HGST ] ||
+    [ "$(awk '{$1=$1; print}' "$found/vendor")" = HGST ] ||
         fail 'The configured disk does not match the expected HC620'
     printf '%s\n' "$found"
 }

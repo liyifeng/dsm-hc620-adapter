@@ -47,6 +47,7 @@ for unit in hc620-manager-guard.service hc620-manager.service; do
     install -m 0644 "$base/units/$unit" "$units/$unit"
 done
 systemctl daemon-reload
+systemctl enable hc620-manager-guard.service hc620-manager.service
 if [ "$active" = yes ] && ! systemctl start hc620-manager.service; then
     systemctl stop hc620-manager.service || :
     mv "$base" "$base.failed"
