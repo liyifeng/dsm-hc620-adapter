@@ -7,6 +7,27 @@ import (
 	"testing"
 )
 
+func TestInventoryAcceptsAnyZBCVendor(t *testing.T) {
+	root := t.TempDir()
+	for address, kind := range map[string]string{"0:0:0:0": "20", "0:0:1:0": "0"} {
+		base := filepath.Join(root, address, "device")
+		if err := os.MkdirAll(base, 0700); err != nil {
+			t.Fatal(err)
+		}
+		for key, value := range map[string]string{
+			"type": kind, "wwid": "id-" + kind, "vendor": "OTHER", "model": "OtherSeries",
+		} {
+			if err := os.WriteFile(filepath.Join(base, key), []byte(value), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	ds, err := inventoryAt(root, nil)
+	if err != nil || len(ds) != 1 || ds[0].WWID != "id-20" || ds[0].Model != "OtherSeries" || ds[0].Bytes != 0 {
+		t.Fatalf("unexpected unbound inventory: %+v, %v", ds, err)
+	}
+}
+
 func TestRawDeviceUnused(t *testing.T) {
 	root := t.TempDir()
 	base := filepath.Join(root, "hc620_test")

@@ -3,9 +3,6 @@ set -eu
 
 PATH=/usr/sbin:/usr/bin:/sbin:/bin:/usr/syno/bin:/usr/syno/sbin
 MODULE_DIR=/usr/local/lib/modules/hc620-sa6400/86009-6
-RAW_SECTORS=27344764928
-# 52,156 zones less four metadata zones and 16 reserved reclaim zones.
-MAP_SECTORS=27334279168
 
 fail() {
     printf '%s\n' "$*" >&2
@@ -33,8 +30,6 @@ find_device() {
         found=$candidate
     done
     [ -n "$found" ] || fail "HC620 $wanted is absent"
-    [ "$(awk '{$1=$1; print}' "$found/vendor")" = HGST ] ||
-        fail 'The configured disk does not match the expected HC620'
     printf '%s\n' "$found"
 }
 
@@ -52,8 +47,7 @@ prepare_raw() {
     esac
 
     device=$(find_device "$wanted")
-    # hc620_sd probes only supported HC620 TYPE_ZBC devices; one module instance
-    # can therefore provide block devices for every HC620 installed in the NAS.
+    # Probe host-managed disks only. Recheck the selected WWID after binding.
     load hc620_sd hc620-sd.ko writable=Y
     set -- "$device"/block/hc620_*
     [ "$#" -eq 1 ] && [ -d "$1" ] || fail "HC620 block device was not created for $wanted"
@@ -64,9 +58,12 @@ prepare_raw() {
     done
     [ "$(cat "/sys/class/block/$raw/device/wwid" 2>/dev/null)" = "$wanted" ] ||
         fail 'The bound block device does not match the selected WWID'
-    [ -b "/dev/$raw" ] && [ "$(blockdev --getsz "/dev/$raw")" = "$RAW_SECTORS" ] &&
-        [ "$(blockdev --getro "/dev/$raw")" = 0 ] ||
-        fail 'HC620 block device size or write protection differs from the verified drive'
+    [ -b "/dev/$raw" ] && [ "$(blockdev --getro "/dev/$raw")" = 0 ] ||
+        fail 'Zoned block device is absent or write protected'
+    case "$(cat "/sys/class/block/$raw/queue/logical_block_size")" in
+        512|1024|2048|4096) ;;
+        *) fail 'Unsupported logical block size for 4 KiB metadata' ;;
+    esac
     load dm_hc620_zoned dm-hc620-zoned.ko
 }
 
@@ -74,6 +71,10 @@ open_mapping() {
     wanted=$1
     raw=$2
     map_name=$(map_name_for "$wanted")
+    # dmsetup counts 512-byte sectors even on 4Kn media.
+    MAP_SECTORS=$(/usr/local/lib/hc620-manager/bin/hc620-manager map-sectors "/dev/$raw" "$wanted") ||
+        fail 'Cannot verify dm-zoned metadata and mapping length'
+    case "$MAP_SECTORS" in ""|*[!0-9]*) fail 'Invalid mapping length' ;; esac
     if ! dmsetup info "$map_name" >/dev/null 2>&1; then
         dmsetup create "$map_name" --table "0 $MAP_SECTORS hc620-zoned /dev/$raw"
     fi

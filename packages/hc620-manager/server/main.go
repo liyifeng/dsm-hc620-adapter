@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"log"
 	"net/http"
 	"net/http/cgi"
@@ -22,6 +23,14 @@ func main() {
 		if err := removalCLI(os.Args[2:]); err != nil {
 			log.Fatal(err)
 		}
+		return
+	}
+	if len(os.Args) == 4 && os.Args[1] == "map-sectors" {
+		n, err := mappingSectors(os.Args[2], os.Args[3])
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println(n)
 		return
 	}
 	if len(os.Args) != 2 {

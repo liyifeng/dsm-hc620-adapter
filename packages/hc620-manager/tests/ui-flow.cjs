@@ -78,6 +78,14 @@ const watchdog=setTimeout(()=>{throw Error("Unfinished authentication flow")},50
   assert.deepEqual(reads.slice(-3),["SYNO.Storage.CGI.Storage","SYNO.Storage.CGI.Spare","/api/preview/disks"]);
   assert.equal(nodes.total.textContent,2);
   assert.equal(nodes["service-state"].textContent,"尚未安装");
+  assert.deepEqual(nodes.rows.querySelectorAll("button").map(b=>b.textContent),["检查格式","检查格式"]);
+  assert.equal(nodes.rows.querySelectorAll("small").filter(s=>s.textContent==="待检测").length,2);
+  const inspect=nodes.rows.querySelectorAll("button")[0].onclick();
+  await tick();
+  assert.match(nodes["service-title"].textContent,/安装并启动/);
+  nodes["service-cancel"].onclick();
+  await inspect;
+  assert.deepEqual(posts,[]);
   assert.equal(nodes.mounted.textContent,0);
   assert.equal(nodes["activity-view"],undefined);
   nodes.all.onchange({target:{checked:true}});
@@ -188,11 +196,56 @@ const watchdog=setTimeout(()=>{throw Error("Unfinished authentication flow")},50
   }
   await formatting;
   assert.deepEqual(posts.at(-1),["/api/operations",{action:"format",ids:[sample.wwid],serial:sample.serial,fingerprint:sample.fingerprint}]);
+  sample.layout="foreign";
+  for (const filesystem of ["", "F2FS"]) {
+    sample.filesystem=filesystem;
+    await nodes.refresh.onclick();
+    const [forceButton]=nodes.rows.querySelectorAll("button");
+    assert.equal(forceButton.textContent,"强制格式化");
+    await forceButton.onclick();
+    assert.ok(nodes["dialog-text"].textContent.includes(filesystem||"未知文件系统"));
+    assert.match(nodes["dialog-text"].textContent,/清除该盘全部数据/);
+    assert.equal(nodes["force-label"].hidden,false);
+    const confirm=nodes["force-confirm"], previous=posts.length;
+    assert.equal(confirm.checked,false);
+    serial.value=sample.serial;serial.oninput();
+    assert.equal(nodes.accept.disabled,true);
+    await nodes.accept.onclick();
+    assert.equal(posts.length,previous);
+    confirm.checked=true;confirm.onchange();
+    assert.equal(nodes.accept.disabled,false);
+    if(!filesystem) {nodes.cancel.onclick(); continue;}
+    await nodes.accept.onclick();
+    assert.deepEqual(posts.at(-1),["/api/operations",{action:"format",ids:[sample.wwid],serial:sample.serial,fingerprint:sample.fingerprint,force:true}]);
+  }
   sample.layout="dmz";
   await nodes.refresh.onclick();
   assert.equal(nodes.rows.querySelectorAll("button").length,0);
   assert.equal(nodes.available.textContent,1);
   disks.splice(2);
+  // Reinstall with two previously used disks. Inspection must never submit a disk operation.
+  await nodes.logout.onclick();
+  active=false; grantExpires=undefined; posts.length=0;
+  disks.forEach(d=>{d.state="available";d.layout="unknown";});
+  await nodes.refresh.onclick();
+  const checks=nodes.rows.querySelectorAll("button");
+  assert.deepEqual(checks.map(b=>b.textContent),["检查格式","检查格式"]);
+  const checking=checks[0].onclick();
+  await tick();
+  disks[0].layout="dmz"; disks[1].layout="read_error";
+  nodes["service-password"].value="example";
+  nodes["service-form"].onsubmit({preventDefault(){}});
+  await checking;
+  assert.deepEqual(posts.map(p=>p[0]),["/setup","/api/authorize"]);
+  assert.equal(nodes.available.textContent,1);
+  const retry=nodes.rows.querySelectorAll("button");
+  assert.deepEqual(retry.map(b=>b.textContent),["重新检测"]);
+  disks[1].layout="dmz";
+  await retry[0].onclick();
+  assert.equal(nodes.available.textContent,2);
+  assert.equal(nodes.rows.querySelectorAll("button").length,0);
+  assert.equal(posts.length,2);
+  disks.forEach(d=>d.state="mounted");
   for (const duration of ["once","five"]) await checkCache(duration);
 })().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>clearTimeout(watchdog));
 

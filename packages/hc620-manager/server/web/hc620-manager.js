@@ -6,7 +6,7 @@ const messages = {
     removeService:"卸载后台服务", removePreview:"查看卸载影响范围", removeConfirm:"确认卸载",
     removeWarning:"将停止后台服务，安全卸载受管卷，移除自动挂载配置和本应用创建的共享。磁盘数据和操作日志将保留。请先关闭对这些共享的访问。",
     removeCount:n=>"受影响的卷共 "+n+" 个", removing:"正在卸载后台服务并核验清理结果，请勿关闭窗口…",
-    removed:"后台服务已卸载。请前往 DSM 套件中心卸载 HC620 Manager。", removeFailed:"未能确认清理完成，请排查后重试。",
+    removed:"后台服务已卸载。请前往 DSM 套件中心卸载「瓜盘桥接器」。", removeFailed:"未能确认清理完成，请排查后重试。",
     duration:"密码保存时长", once:"一次性", five:"5分钟",
     memoryHint:"账号和密码仅保存在当前页面内存中。刷新、关闭或退出后清除。验证码不保存。",
     otpHint:"此账号已开启两步验证，请输入最新验证码。", badOTP:"验证码错误或已过期，请输入最新验证码。",
@@ -17,17 +17,21 @@ const messages = {
     servicePaused:"已暂停", serviceRunning:"运行中", serviceStopped:"已停止", serviceMissing:"尚未安装", serviceOther:"其他状态",
     disks:"硬盘管理", suiteHome:"套件主页", language:"语言", logout:"退出应用授权",
     loginHint:"请输入 DSM 管理员凭据以授权本次磁盘操作。", account:"DSM 账号", password:"密码",
-    otp:"验证码（如已启用双重验证）", login:"授权磁盘操作", intro:"管理 HC620 硬盘挂载与开机自动挂载。",
+    otp:"验证码（如已启用双重验证）", login:"授权磁盘操作", intro:"管理 HM-SMR 硬盘挂载与开机自动挂载。",
     refresh:"刷新列表", total:"可管理硬盘", mounted:"已挂载", available:"可启用", offline:"已启用 · 离线", attention:"已挂载 · 共享需检查",
-    filter:"仅显示通过 DSM 存储清单和系统占用检查的 HC620 硬盘。", list:"硬盘列表",
+    filter:"仅显示通过 DSM 存储清单和系统占用检查的 HM-SMR 硬盘。", list:"硬盘列表",
     selected:n=>`已选择 ${n} 块硬盘`, enable:"开启所选", disable:"关闭所选",
     device:"序列号/型号", identity:"容量 / WWID", mount:"挂载目录", state:"状态", slot:n=>`硬盘 ${n}`,
-    foot:"自动挂载需要 dm-zoned 上的 Btrfs 卷。初始格式化会清除所选硬盘的全部数据。",
+    foot:"自动挂载需要 dm-zoned 上的 Btrfs 卷。格式化会清除所选硬盘的全部数据。",
+    forceFormat:"强制格式化", foreign:"未知文件系统", unsupported:"无法直接挂载",
+    forceWarning:fs=>"当前检测结果为「"+fs+"」。强制格式化会清除该盘全部数据，无法撤销。请先备份。完成后将创建 dm-zoned 和普通 Btrfs 卷。",
+    forceConfirm:"我已核对目标硬盘，确认清空该盘的全部数据。",
     native:"原生 Btrfs Zoned", blank:"未检测到卷标识", unknown:"格式未确认", needsFormat:"需要初始化", format:"初始格式化",
     formatText:"此操作会清除该盘全部数据，包括已有文件系统。请先备份。完成后将创建 dm-zoned 和普通 Btrfs 卷，自动挂载需另行开启。",
     formatPrompt:s=>"输入硬盘序列号 "+s+" 确认清除数据", erase:"清除数据并格式化",
-    formatted:"初始格式化完成。请勾选该硬盘，点击“开启所选”以启用自动挂载。", formatting:"正在初始格式化，请勿断电或拔盘…",
-    inspect:"检查格式", inspectHint:"需要后台服务检查磁盘格式",
+    formatted:"格式化完成。请勾选该硬盘，点击“开启所选”以启用自动挂载。", formatting:"正在格式化，请勿断电或拔盘…",
+    pending:"待检测", inspect:"检查格式", inspectHint:"需要后台服务检查磁盘格式",
+    readError:"检测失败", retry:"重新检测",
     cancel:"关闭", confirm:"确认", shareUser:"共享读写权限的 DSM 用户",
     enableTitle:"开启所选硬盘", disableTitle:"关闭自动挂载",
     enableText:"挂载以下硬盘并启用开机自动挂载。", disableText:"正常卸载以下卷并关闭自动挂载；清理空挂载目录，保留其中已有内容和磁盘数据。",
@@ -39,7 +43,7 @@ const messages = {
     removeService:"Uninstall background service", removePreview:"Review affected volumes", removeConfirm:"Confirm uninstall",
     removeWarning:"Close open files first. This stops the service, safely unmounts managed volumes and removes automatic mounts and app-created shares. Disk data and logs are kept.",
     removeCount:n=>"Affected volumes: "+n, removing:"Removing the service and checking the result. Keep this window open…",
-    removed:"Background service removed. Uninstall HC620 Manager in DSM Package Center.", removeFailed:"Cleanup could not be verified. Check the issue and retry.",
+    removed:"Background service removed. Uninstall 瓜盘桥接器 in DSM Package Center.", removeFailed:"Cleanup could not be verified. Check the issue and retry.",
     duration:"Remember password for", once:"Once", five:"5 minutes",
     memoryHint:"In memory until reload, close or sign out. Codes are never saved.",
     otpHint:"Enter the latest two-step verification code.", badOTP:"Code incorrect or expired. Enter a fresh code.",
@@ -49,17 +53,21 @@ const messages = {
     servicePaused:"Paused", serviceRunning:"Running", serviceStopped:"Stopped", serviceMissing:"Not installed", serviceOther:"Other state",
     disks:"Disk management", suiteHome:"Package home", language:"Language", logout:"End app session",
     loginHint:"Authorize this disk operation with DSM administrator credentials.", account:"DSM account", password:"Password",
-    otp:"Verification code (if enabled)", login:"Authorize disk operation", intro:"Manage HC620 mounts and automatic mounting at startup.",
+    otp:"Verification code (if enabled)", login:"Authorize disk operation", intro:"Manage HM-SMR drive mounts and automatic mounting at startup.",
     refresh:"Refresh", total:"Manageable", mounted:"Mounted", available:"Available", offline:"Enabled · offline", attention:"Mounted · check share",
-    filter:"Only HC620 disks that pass DSM inventory and device usage checks are shown.", list:"Disk list",
+    filter:"Only HM-SMR disks that pass DSM inventory and device usage checks are shown.", list:"Disk list",
     selected:n=>`${n} disk(s) selected`, enable:"Enable selected", disable:"Disable selected",
     device:"Serial / model", identity:"Capacity / WWID", mount:"Mount directory", state:"Status", slot:n=>`Drive ${n}`,
-    foot:"Automatic mounting requires Btrfs on dm-zoned. Initial formatting erases all data on the selected disk.",
+    foot:"Automatic mounting requires Btrfs on dm-zoned. Formatting erases all data on the selected disk.",
+    forceFormat:"Force format", foreign:"Unknown filesystem", unsupported:"Cannot mount directly",
+    forceWarning:fs=>"Detected "+fs+". Force formatting permanently erases all data on this disk. Back up first. A new Btrfs volume will be created on dm-zoned.",
+    forceConfirm:"I verified the target disk and confirm erasing all data on it.",
     native:"Native Btrfs Zoned", blank:"No volume signature found", unknown:"Unrecognized layout", needsFormat:"Initialization required", format:"Initial format",
     formatText:"This erases all data and existing filesystems on this disk. Back up first. A new Btrfs volume will be created on dm-zoned. Enable automatic mounting separately.",
     formatPrompt:s=>"Type the disk serial "+s+" to confirm erasure", erase:"Erase and format",
     formatted:"Format complete. Select the disk and click Enable selected to turn on automatic mounting.", formatting:"Formatting. Keep the disk connected and powered on…",
-    inspect:"Check format", inspectHint:"Disk service required to check format",
+    pending:"Not checked", inspect:"Check format", inspectHint:"Disk service required to check format",
+    readError:"Check failed", retry:"Retry",
     cancel:"Close", confirm:"Confirm", shareUser:"DSM user with read and write share access",
     enableTitle:"Enable selected disks", disableTitle:"Disable selected",
     enableText:"Mount these disks and enable automatic mounting.", disableText:"Unmount these volumes and disable automatic mounting. Empty mount directories are removed; existing contents and disk data are retained.",
@@ -169,7 +177,8 @@ async function resumeJob() {
     if (active) await waitJob(active);
   } catch(e) { showError(e.message); }
 }
-const needsFormat=d=>d.state==="available" && ["native","blank"].includes(d.layout);
+const needsFormat=d=>d.state==="available" && ["native","blank","foreign"].includes(d.layout);
+const layoutName=d=>d.layout==="foreign" && d.filesystem ? d.filesystem : t(d.layout);
 const selectable=d=>d.state!=="available" || !d.layout || d.layout==="dmz";
 function actions() {
   $("remove-service").disabled=busy;
@@ -202,22 +211,27 @@ function render() {
     const mount=el("td",d.name?"/volume1/"+d.name:t("noName"),"mono");
     const state=el("td");
     const preview=d.state==="available" && nativeDSM && (!serviceInfo?.installed || serviceInfo?.state!=="active" || serviceInfo.upgradeRequired);
-    if (needsFormat(d)) {
-      mount.textContent=t(d.layout);
-      state.append(el("span",t("needsFormat"),"badge attention"));
+    if (preview) {
+      const button=el("button",t("inspect"),"secondary");
+      button.disabled=busy || !!session?.legacy;
+      button.title=t("inspectHint"); button.onclick=inspectFormat;
+      state.append(button,el("small",t("pending")));
+    } else if (needsFormat(d)) {
+      const force=d.layout==="foreign";
+      mount.textContent=layoutName(d);
+      state.append(el("span",t(force?"unsupported":"needsFormat"),"badge attention"));
       if (d.serial && d.fingerprint) {
-        const button=el("button",t("format"),"format-button");
+        const button=el("button",t(force?"forceFormat":"format"),"format-button");
         button.disabled=busy || !!session?.legacy;
         button.onclick=()=>ask("format",d);
         state.append(button);
       }
     } else if (d.state==="available" && d.layout==="unknown") {
       state.append(el("span",t("unknown"),"badge attention"));
-    } else if (preview) {
-      const button=el("button",t("inspect"),"secondary");
-      button.disabled=busy || !!session?.legacy;
-      button.title=t("inspectHint"); button.onclick=inspectFormat;
-      state.append(button);
+    } else if (d.state==="available" && d.layout==="read_error") {
+      const button=el("button",t("retry"),"secondary");
+      button.disabled=busy; button.onclick=refresh;
+      state.append(button,el("small",t("readError")));
     } else state.append(el("span",t(d.state),"badge "+d.state));
     row.append(choice,device,identity,mount,state); rows.append(row);
   }
@@ -333,16 +347,19 @@ async function ask(action,disk) {
       if (e.status===401 || e.status===403) {showError(e.message);return;}
     } finally {busy=false; $("refresh").disabled=false; render(); toast("");}
   }
-  pending={action,targets};
-  $("dialog-title").textContent=t(format?"format":action==="enable"?"enableTitle":"disableTitle");
-  $("dialog-text").textContent=t(format?"formatText":action==="enable"?"enableText":"disableText");
+  const force=format && disk.layout==="foreign";
+  pending={action,targets,force};
+  $("dialog-title").textContent=t(force?"forceFormat":format?"format":action==="enable"?"enableTitle":"disableTitle");
+  $("dialog-text").textContent=force?t("forceWarning")(layoutName(disk)):t(format?"formatText":action==="enable"?"enableText":"disableText");
+  $("force-label").hidden=!force;
+  $("force-confirm").checked=false;
   $("format-label").hidden=!format;
   $("format-serial").value="";
   $("accept").disabled=format;
   $("accept").textContent=t(format?"erase":"confirm");
   $("accept").classList.toggle("erase",format);
   if (format) $("format-prompt").textContent=t("formatPrompt")(disk.serial);
-  $("targets").replaceChildren(...targets.map(d=>el("li",diskLabel(d)+" · "+d.wwid+(format?" · "+t(d.layout):""))));
+  $("targets").replaceChildren(...targets.map(d=>el("li",[diskLabel(d),d.wwid,...(format?[d.model,d.bytes?(d.bytes/1e12).toFixed(2)+" TB":"",layoutName(d)]:[])].filter(Boolean).join(" · "))));
   const fields=$("name-fields");
   fields.replaceChildren();
   $("targets").hidden=action==="enable";
@@ -373,14 +390,18 @@ $("enable").addEventListener("click",()=>ask("enable"));
 $("disable").addEventListener("click",()=>ask("disable"));
 $("cancel").addEventListener("click",()=>$("confirm").close());
 $("confirm").addEventListener("close",()=>{ pending=null; });
-$("format-serial").oninput=()=>{
-  if (pending?.action==="format") $("accept").disabled=$("format-serial").value!==pending.targets[0].serial;
+function formatConfirmed() {
+  return pending?.action==="format" && pending.targets.length===1 &&
+    $("format-serial").value===pending.targets[0].serial && (!pending.force || $("force-confirm").checked);
+}
+$("force-confirm").onchange=$("format-serial").oninput=()=>{
+  if (pending?.action==="format") $("accept").disabled=!formatConfirmed();
 };
 $("accept").addEventListener("click",async()=>{
   if (!pending || busy) return;
-  const {action,targets}=pending, user=$("share-user").value.trim();
+  const {action,targets,force}=pending, user=$("share-user").value.trim();
   const serial=$("format-serial").value;
-  if (action==="format" && (targets.length!==1 || !serial || serial!==targets[0].serial)) return;
+  if (action==="format" && !formatConfirmed()) return;
   const names=Object.fromEntries([...$("name-fields").querySelectorAll("input")].map(n=>[n.dataset.wwid,n.value.trim()]));
   const used=new Set(disks.filter(d=>d.name).map(d=>d.name.toLowerCase()));
   for (const input of $("name-fields").querySelectorAll("input")) {
@@ -400,7 +421,7 @@ $("accept").addEventListener("click",async()=>{
       if (!await verifyCredentials(running)) return;
     }
     const job=await api("operations",action==="format"
-      ? {action,ids:[targets[0].wwid],serial,fingerprint:targets[0].fingerprint}
+      ? {action,ids:[targets[0].wwid],serial,fingerprint:targets[0].fingerprint,...(force?{force:true}:{})}
       : {action,ids:targets.map(d=>d.wwid),user:user||session.user,names});
     await waitJob(job);
   } catch(e) { grantUntil=0; showError(e.message); }

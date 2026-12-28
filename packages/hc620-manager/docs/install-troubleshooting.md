@@ -2,7 +2,7 @@
 
 ## 权限与安装
 
-当前 SPK 使用普通权限套件账户。DSM 对需要 root 的第三方 SPK 有签名限制，旧版在 DSM 7.2.2-72806 Update 3 测试时返回 319，`invalid package privilege content`。因此 SPK 内置 root 服务材料，由 HC620 Manager 在首次操作时按需部署。安装步骤见[安装与使用指南](installation.md)。
+当前 SPK 使用普通权限套件账户。DSM 对需要 root 的第三方 SPK 有签名限制，旧版在 DSM 7.2.2-72806 Update 3 测试时返回 319，`invalid package privilege content`。因此 SPK 内置 root 服务材料，由「瓜盘桥接器」在首次操作时按需部署。安装步骤见[安装与使用指南](installation.md)。
 
 root 服务安装需要 NAS 管理员的 SSH sudo 权限。安装普通 SPK 本身不会授予 root 权限。服务未安装或未运行时，套件启动会失败。不要将套件账户加入免密码 sudo 规则。
 

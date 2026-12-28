@@ -1,5 +1,5 @@
 [Unit]
-Description=HC620 Manager offline mount protection
+Description=瓜盘桥接器离线挂载保护
 After=syno-volume-posthook.service
 RequiresMountsFor=/volume1
 Before=pkg-synosamba-smbd.service

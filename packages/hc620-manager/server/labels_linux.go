@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/binary"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -10,7 +9,7 @@ import (
 	"unsafe"
 )
 
-// Linux sg_io_hdr_t. Only READ(16) with a fixed 4096-byte transfer is issued.
+// Linux sg_io_hdr_t. Read-only capacity, zone and data requests.
 type sgReadHeader struct {
 	Interface, Direction             int32
 	CmdLen, SenseLen                 uint8
@@ -25,7 +24,7 @@ type sgReadHeader struct {
 	Duration, Info                   uint32
 }
 
-func withDiskReader(d Disk, inspect func(blockReader)) {
+func withDiskReader(d Disk, inspect func(geometry, blockReader)) {
 	base := filepath.Join("/sys/class/scsi_device", d.Address, "device")
 	sg := entries(filepath.Join(base, "scsi_generic"))
 	if len(sg) != 1 || !regexp.MustCompile(`^sg[0-9]+$`).MatchString(sg[0].Name()) {
@@ -41,19 +40,16 @@ func withDiskReader(d Disk, inspect func(blockReader)) {
 	if err != nil || st.Mode()&os.ModeCharDevice == 0 || read("/sys/class/scsi_generic/"+name+"/device/wwid") != d.WWID {
 		return
 	}
-	inspect(func(block uint64) []byte {
-		var cdb [16]byte
-		cdb[0] = 0x88
-		binary.BigEndian.PutUint64(cdb[2:], block*8)
-		binary.BigEndian.PutUint32(cdb[10:], 8)
-		data := make([]byte, 4096)
+	execute := func(cdb [16]byte, length int) []byte {
+		data := make([]byte, length)
 		var sense [64]byte
-		h := sgReadHeader{Interface: 'S', Direction: -3, CmdLen: 16, SenseLen: 64, Length: 4096, Data: &data[0], Command: &cdb[0], Sense: &sense[0], Timeout: 5000}
+		h := sgReadHeader{Interface: 'S', Direction: -3, CmdLen: 16, SenseLen: 64, Length: uint32(length), Data: &data[0], Command: &cdb[0], Sense: &sense[0], Timeout: 5000}
 		_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), 0x2285, uintptr(unsafe.Pointer(&h)))
 		runtime.KeepAlive(&h)
-		if errno != 0 || h.Status != 0 || h.Host != 0 || h.Driver != 0 || h.Resid != 0 {
+		if errno != 0 || h.Status != 0 || h.Host != 0 || h.Driver != 0 || h.Resid < 0 || int(h.Resid) > length {
 			return nil
 		}
-		return data
-	})
+		return data[:length-int(h.Resid)]
+	}
+	inspectSCSI(d, execute, inspect)
 }

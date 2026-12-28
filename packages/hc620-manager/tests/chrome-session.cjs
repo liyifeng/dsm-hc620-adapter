@@ -4,10 +4,11 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const {chromium} = require("playwright");
-const {DSM_URL, DSM_USER, DSM_SPK_RELEASE, DSM_CERT_SPKI} = process.env;
+const {DSM_URL, DSM_USER, DSM_CERT_SPKI} = process.env;
+const build = Number(process.env.DSM_SPK_BUILD || process.env.DSM_SPK_RELEASE);
 
 async function test() {
-  assert(DSM_URL && DSM_USER && DSM_SPK_RELEASE, "Set DSM_URL, DSM_USER and DSM_SPK_RELEASE");
+  assert(DSM_URL && DSM_USER && Number.isInteger(build) && build > 0, "Set DSM_URL, DSM_USER and DSM_SPK_BUILD");
   const origin = new URL(DSM_URL).origin;
   assert(origin.startsWith("https://"), "Use the HTTPS desktop");
   const password = fs.readFileSync(0, "utf8").replace(/\r?\n$/, "");
@@ -18,7 +19,7 @@ async function test() {
     const context = await browser.newContext({viewport:{width:1440,height:940}});
     context.setDefaultTimeout(15000);
     const page = await context.newPage();
-    const icon = page.getByText("HC620 Manager", {exact:true}).first();
+    const icon = page.getByText("瓜盘桥接器", {exact:true}).first();
     const desktopID = async () => (await context.cookies(origin)).find(c=>c.name==="id")?.value;
     await page.goto(origin);
     assert.equal(new URL(page.url()).origin, origin);
@@ -48,11 +49,11 @@ async function test() {
       const popup = page.waitForEvent("popup");
       await icon.dblclick();
       const app = await popup;
-      await app.waitForURL(origin+"/webman/3rdparty/HC620Manager/index.html?v="+DSM_SPK_RELEASE);
+      await app.waitForURL(origin+"/webman/3rdparty/HC620Manager/index.html?v="+build);
       await app.waitForFunction(()=>document.querySelector("#refresh")?.disabled===false &&
         document.querySelector("#total")?.textContent && document.querySelector("#service-state")?.textContent!=="—");
       assert.equal(await app.locator("#error").innerText(),"");
-      assert.equal(await app.locator("script[src*='manager']").getAttribute("src"),"hc620-manager.js?v="+DSM_SPK_RELEASE);
+      assert.equal(await app.locator("script[src*='manager']").getAttribute("src"),"hc620-manager.js?v="+build);
       return app;
     }
     const app = await open();
@@ -71,7 +72,7 @@ async function test() {
       assert(Array.isArray(disks));
       await app.waitForFunction(n=>!document.querySelector("#refresh").disabled &&
         document.querySelector("#rows").children.length===n,disks.length);
-      if (i===0) console.log("Chrome",browser.version(),"r"+DSM_SPK_RELEASE,"disks",disks.length);
+      if (i===0) console.log("Chrome",browser.version(),"r"+build,"disks",disks.length);
     }
     await app.locator("#all").check();
     if (await app.locator("#enable").isEnabled()) {

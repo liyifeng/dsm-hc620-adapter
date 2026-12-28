@@ -31,17 +31,17 @@ def stage_sd(kernel, output, assets):
 static int hc620_major;
 static bool writable;
 module_param(writable, bool, 0400);
+MODULE_INFO(hc620_probe, "type_zbc");
 MODULE_PARM_DESC(writable, "Permit writes from the HC620 dm-zoned mapping");
 
 static int sd_probe(struct device *dev)
 {''')
-    # Check identity before calling the SCSI power management functions.
+    # Check SCSI peripheral type before calling the SCSI power management functions.
     probe = source.index('static int sd_probe(struct device *dev)\n{')
     before_probe, source = source[:probe], source[probe:]
     source = span(source, '\n\tscsi_autopm_get_device(sdp);',
                   '\tSCSI_LOG_HLQUEUE(3, sdev_printk(KERN_INFO, sdp,', '''
-	if (sdp->type != TYPE_ZBC ||
-	    strncmp(sdp->vendor, "HGST    ", 8))
+	if (sdp->type != TYPE_ZBC)
 		return -ENODEV;
 
 	scsi_autopm_get_device(sdp);

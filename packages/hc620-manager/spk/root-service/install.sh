@@ -11,7 +11,7 @@ sha256sum -c SHA256SUMS
 [ "${smallfixnumber:-0}" = "$DSM_UPDATE" ] && [ "$(uname -r)" = "$KERNEL_RELEASE" ] &&
 [ "$(uname -m)" = "$CPU_ARCH" ] || { echo 'DSM version or kernel mismatch.' >&2; exit 1; }
 case "$(uname -a)" in *"synology_${DSM_PLATFORM}_"*) ;; *) echo 'Platform mismatch.' >&2; exit 1 ;; esac
-id HC620Manager >/dev/null 2>&1 || { echo 'Install the HC620Manager SPK first.' >&2; exit 1; }
+id HC620Manager >/dev/null 2>&1 || { echo 'Install 瓜盘桥接器 in Package Center first.' >&2; exit 1; }
 if [ -d /usr/local/etc/hc620-sa6400.installer ]; then
     echo 'Legacy installation retained. Disk changes require a separate migration.' >&2
 fi
@@ -41,4 +41,4 @@ if [ "${1:-}" = --defer-start ]; then
 fi
 systemctl start hc620-manager-guard.service
 systemctl start hc620-manager.service
-echo 'Root service installed. Start HC620 Manager in Package Center.'
+echo 'Root service installed. Start 瓜盘桥接器 in Package Center.'

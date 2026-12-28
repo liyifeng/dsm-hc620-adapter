@@ -3,7 +3,7 @@ export const languages = {
   "zh-CN": {
     name: "简体中文",
     messages: {
-      appName: "HC620 管理器",
+      appName: "瓜盘桥接器",
       language: "语言",
       overview: "概览",
       enable: "启用",
@@ -13,7 +13,7 @@ export const languages = {
   "en": {
     name: "English",
     messages: {
-      appName: "HC620 Manager",
+      appName: "瓜盘桥接器",
       language: "Language",
       overview: "Overview",
       enable: "Enable",

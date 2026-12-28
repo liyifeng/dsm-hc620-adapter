@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Initialize dm-zoned v1 metadata on an HGST HC620 host-managed ZBC drive.
+"""Initialize dm-zoned v1 metadata on a host-managed ZBC drive.
 
 This overwrites metadata in the first conventional zones and resets any
-non-empty sequential zones. It intentionally refuses unknown device models,
+non-empty sequential zones. It refuses incompatible device types,
 geometry mismatches, and non-empty sequential zones without --reset.
 """
 import argparse
@@ -22,6 +22,8 @@ ZBC_OUT = 0x94
 REPORT_ZONES = 0x00
 RESET_WP = 0x04
 BLOCK_SIZE = 4096
+ZONE_BYTES = 256 * 1024 * 1024
+SECTOR_BYTES = 512  # Linux sysfs size, independent of the native LBA size
 DMZ_MAP_ENTRIES = BLOCK_SIZE // 8
 DMZ_MAGIC = (ord('D') << 24) | (ord('Z') << 16) | (ord('B') << 8) | ord('D')
 
@@ -59,7 +61,33 @@ def sg_cmd(fd, cdb, direction, data=None):
         raise RuntimeError('SCSI command failed: status=%d host=%d driver=%d sense=%s' %
                            (hdr.status, hdr.host_status, hdr.driver_status,
                             bytes(sense[:hdr.sb_len_wr]).hex()))
-    return data_buf.raw if data_buf is not None else b''
+    if hdr.resid < 0 or hdr.resid > hdr.dxfer_len:
+        raise RuntimeError('Invalid SCSI transfer length')
+    return data_buf.raw[:hdr.dxfer_len - hdr.resid] if data_buf is not None else b''
+
+def disk_geometry(sysfs_disk):
+    # Linux size and dm tables use 512-byte units. REPORT ZONES, its write
+    # pointers and RESET WRITE POINTER all use native logical block addresses.
+    with open(os.path.join(sysfs_disk, 'device/type')) as f:
+        if f.read().strip() != '20':
+            raise SystemExit('Expected a host-managed TYPE_ZBC device')
+    with open(os.path.join(sysfs_disk, 'queue/logical_block_size')) as f:
+        logical = int(f.read())
+    with open(os.path.join(sysfs_disk, 'size')) as f:
+        size = int(f.read()) * SECTOR_BYTES
+    if logical < SECTOR_BYTES or BLOCK_SIZE % logical:
+        raise SystemExit('Logical block size is incompatible with 4 KiB metadata')
+    if size % ZONE_BYTES or size // ZONE_BYTES <= 18:
+        raise SystemExit('Unsupported zoned disk capacity')
+    return size // logical, logical
+
+def verify_capacity(fd, capacity, logical):
+    cdb = bytearray(16)
+    cdb[0:2] = bytes((0x9e, 0x10))  # READ CAPACITY(16)
+    cdb[10:14] = struct.pack('>I', 32)
+    data = sg_cmd(fd, cdb, SG_DXFER_FROM_DEV, 32)
+    if len(data) != 32 or struct.unpack_from('>QI', data) != (capacity - 1, logical):
+        raise SystemExit('SCSI capacity or logical block size disagrees with sysfs')
 
 def report_zones(fd, capacity):
     zones = []
@@ -73,8 +101,12 @@ def report_zones(fd, capacity):
         cdb[10:14] = struct.pack('>I', alloc)
         cdb[14] = 0x80
         raw = sg_cmd(fd, cdb, SG_DXFER_FROM_DEV, alloc)
+        if len(raw) < 64:
+            raise SystemExit('Truncated REPORT ZONES header')
         rep_len = struct.unpack_from('>I', raw, 0)[0]
-        count = min((alloc - 64) // 64, rep_len // 64)
+        if rep_len % 64 or rep_len > len(raw) - 64:
+            raise SystemExit('Truncated REPORT ZONES descriptors')
+        count = rep_len // 64
         if not count:
             break
         for i in range(count):
@@ -113,19 +145,18 @@ def pwrite_all(fd, data, offset):
         offset += written
         view = view[written:]
 
-def find_hc620():
+def find_zoned_disk():
     matches = []
     for name in os.listdir('/sys/block'):
         base = os.path.join('/sys/block', name, 'device')
         try:
-            vendor = open(os.path.join(base, 'vendor')).read().strip()
             device_type = open(os.path.join(base, 'type')).read().strip()
         except OSError:
             continue
-        if vendor == 'HGST' and device_type == '20':
+        if name.startswith('hc620_') and device_type == '20':
             matches.append(name)
     if len(matches) != 1:
-        raise SystemExit('Expected exactly one HC620 in /sys/block; found %r; pass --disk explicitly' % matches)
+        raise SystemExit('Expected exactly one private zoned disk in /sys/block; found %r; pass --disk explicitly' % matches)
     return matches[0]
 
 def resolve_sg(device_name, explicit_sg):
@@ -141,39 +172,45 @@ def resolve_sg(device_name, explicit_sg):
                          (device_name, names))
     return os.path.join('/dev', names[0])
 
+def native_zoned_header(block):
+    # Match the manager's non-forced, single-device Btrfs Zoned check.
+    if (block[64:72] != b'_BHRfS_M' or struct.unpack_from('<Q', block, 48)[0] != 65536 or
+            struct.unpack_from('<Q', block, 136)[0] != 1 or
+            not (struct.unpack_from('<Q', block, 188)[0] & (1 << 12)) or
+            struct.unpack_from('<H', block, 196)[0] != 0):
+        return False
+    crc = 0xffffffff
+    for byte in block[32:]:
+        crc ^= byte
+        for _ in range(8):
+            crc = (crc >> 1) ^ (0x82f63b78 if crc & 1 else 0)
+    return (crc ^ 0xffffffff) == struct.unpack_from('<I', block)[0]
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--sg', default=None, help='SCSI generic device; auto-detected from sysfs when omitted')
-    ap.add_argument('--disk', default=None, help='raw HC620 block device; auto-detected when omitted')
+    ap.add_argument('--disk', default=None, help='private zoned block device; auto-detected when omitted')
     ap.add_argument('--reset', action='store_true', help='reset non-empty sequential zones')
-    ap.add_argument('--wwid', required=True, help='expected SCSI WWID of the authorized HC620')
+    ap.add_argument('--wwid', required=True, help='expected SCSI WWID of the authorized disk')
     ap.add_argument('--serial', help='physical serial number confirmed before writing')
     ap.add_argument('--fingerprint', help='SHA-256 of the disk blocks checked by Manager')
+    ap.add_argument('--force-foreign', action='store_true',
+                    help='confirm erasure of an existing or unrecognized filesystem')
     ap.add_argument('--write', action='store_true', help='perform initialization writes')
     args = ap.parse_args()
+    if args.force_foreign and not (args.write and args.reset):
+        raise SystemExit('Forced format requires --write and --reset')
     if args.write and (not args.serial or not args.fingerprint):
         raise SystemExit('A confirmed serial and layout fingerprint are required')
 
-    disk_name = os.path.basename(os.path.normpath(args.disk)) if args.disk else find_hc620()
+    disk_name = os.path.basename(os.path.normpath(args.disk)) if args.disk else find_zoned_disk()
     sysfs_disk = os.path.join('/sys/block', disk_name)
-    try:
-        device_type = open(os.path.join(sysfs_disk, 'device/type')).read().strip()
-        vendor = open(os.path.join(sysfs_disk, 'device/vendor')).read().strip()
-        model = open(os.path.join(sysfs_disk, 'device/model')).read().strip()
-        capacity = int(open(os.path.join(sysfs_disk, 'size')).read().strip())
-    except OSError as exc:
-        raise SystemExit('Cannot inspect raw device %s through %s: %s' % (args.disk or disk_name, sysfs_disk, exc))
-    if (vendor != 'HGST' or device_type != '20' or not model.startswith('HSH721414')
-            or capacity != 27344764928):
-        raise SystemExit('Refusing unexpected disk: vendor=%r type=%r' % (vendor, device_type))
-    if not disk_name.startswith('hc620_'):
-        raise SystemExit('Expected a private HC620 block device')
+    if not disk_name.startswith('hc620_') or not disk_name[6:].isdigit():
+        raise SystemExit('Expected a private zoned block device')
+    capacity, logical = disk_geometry(sysfs_disk)
     with open(os.path.join(sysfs_disk, 'device/wwid')) as f:
         if f.read().strip() != args.wwid:
             raise SystemExit('Refusing to initialize a different disk')
-    with open(os.path.join(sysfs_disk, 'queue/logical_block_size')) as f:
-        if f.read().strip() != '512':
-            raise SystemExit('Expected 512 byte logical sectors')
     disk_path = os.path.join('/dev', disk_name)
     if args.disk and args.disk != disk_path:
         raise SystemExit('Use the direct /dev node for the authorized disk')
@@ -186,19 +223,22 @@ def main():
         raise SystemExit('Refusing metadata writes while %s has active holders: %r; remove the dm-zoned mapping first' %
                          (disk_name, holders))
     sgfd = os.open(sg_path, os.O_RDONLY if not args.reset else os.O_RDWR)
+    verify_capacity(sgfd, capacity, logical)
     zones = report_zones(sgfd, capacity)
     if (not zones or zones[0][0] != 0 or
             any(a[0] + a[1] != b[0] for a, b in zip(zones, zones[1:])) or
             zones[-1][0] + zones[-1][1] != capacity):
         raise SystemExit('Zone report does not cover the disk capacity')
-    zone_sectors = zones[0][1]
-    if zone_sectors != 524288 or capacity % zone_sectors:
-        raise SystemExit('Unexpected HC620 zone geometry')
-    if any(z[1] != zone_sectors for z in zones):
+    zone_lbas = zones[0][1]
+    if zone_lbas * logical != ZONE_BYTES or capacity % zone_lbas:
+        raise SystemExit('Unexpected zone geometry')
+    if any(z[1] != zone_lbas for z in zones):
         raise SystemExit('Runt or non-uniform zone found; refusing format')
     random_zones = [z for z in zones if z[3] == 1]
     if len(random_zones) < 3 or any(z[3] not in (1, 2, 3) for z in zones):
         raise SystemExit('Unsupported zone types')
+    if any(z[4] in (0xd, 0xf) for z in zones):
+        raise SystemExit('Read-only or offline zones found')
     if any(z[3] != 1 and z[4] != 1 and z[2] != z[0] for z in zones) and not args.reset:
         raise SystemExit('Non-empty sequential zones exist; rerun with --reset after review')
     first_run = []
@@ -209,7 +249,7 @@ def main():
     if len(first_run) != len(random_zones):
         raise SystemExit('Conventional zones are not a single prefix; unsupported layout')
 
-    zone_blocks = zone_sectors // 8
+    zone_blocks = zone_lbas * logical // BLOCK_SIZE
     nr_zones = len(zones)
     usable = len(zones)
     nr_reserved_seq = 16
@@ -221,17 +261,17 @@ def main():
     nr_meta_blocks_est = 1 + nr_map_blocks_est + nr_bitmap_blocks
     nr_meta_zones = (nr_meta_blocks_est + zone_blocks - 1) // zone_blocks
     total_meta_zones = nr_meta_zones * 2
-    if total_meta_zones > len(random_zones):
-        raise SystemExit('Insufficient conventional zones for metadata')
+    if total_meta_zones >= len(random_zones) or nr_zones - len(random_zones) <= nr_reserved_seq:
+        raise SystemExit('Insufficient conventional or sequential zones for mapping')
     nr_chunks = usable - (total_meta_zones + nr_reserved_seq)
     nr_map_blocks = (nr_chunks + DMZ_MAP_ENTRIES - 1) // DMZ_MAP_ENTRIES
     nr_meta_blocks = 1 + nr_map_blocks + nr_bitmap_blocks
     actual_meta_zones = (nr_meta_blocks + zone_blocks - 1) // zone_blocks
-    if actual_meta_zones != nr_meta_zones:
+    if actual_meta_zones != nr_meta_zones or nr_meta_blocks > 0xffffffff:
         raise SystemExit('Metadata geometry changed during sizing; refusing')
 
-    print('disk=%s sg=%s model=%s zones=%d conventional=%d sequential=%d zone_sectors=%d' %
-          (disk_path, sg_path, model, nr_zones, len(random_zones), len(zones)-len(random_zones), zone_sectors))
+    print('disk=%s sg=%s logical_bytes=%d zones=%d conventional=%d sequential=%d zone_lbas=%d' %
+          (disk_path, sg_path, logical, nr_zones, len(random_zones), len(zones)-len(random_zones), zone_lbas))
     print('layout: metadata_zones_per_copy=%d total_metadata_zones=%d chunks=%d maps=%d bitmap_blocks=%d' %
           (nr_meta_zones, total_meta_zones, nr_chunks, nr_map_blocks, nr_bitmap_blocks))
     print('will overwrite about %.1f MiB of metadata in the first %d conventional zones' %
@@ -260,19 +300,28 @@ def main():
         if (open(base + '/device/wwid').read().strip() != args.wwid or
                 open(base + '/device/vpd_pg80', 'rb').read()[4:].strip() != args.serial.encode()):
             raise SystemExit('Disk identity has changed')
+    if disk_geometry(sysfs_disk) != (capacity, logical):
+        raise SystemExit('Disk geometry changed before initialization')
+    verify_capacity(sgfd, capacity, logical)
     if os.listdir(holders_dir):
         raise SystemExit('Disk is in use')
     digest = hashlib.sha256()
-    for block in (0, 1, 16, 16384, 65536, 131072):
+    for block in (0, 1, 16, 16384, zone_blocks, max(2, nr_meta_zones) * zone_blocks):
         buf = os.pread(diskfd, BLOCK_SIZE, block * BLOCK_SIZE)
         if len(buf) != BLOCK_SIZE:
             raise SystemExit('Short read during final disk verification')
-        if block in (0, 131072) and buf[:4] == b'DBZD':
+        if (block == 0 or block >= zone_blocks) and buf[:4] == b'DBZD':
             raise SystemExit('Existing dm-zoned metadata detected')
+        if block == 0:
+            first = buf
         digest.update(buf)
     if digest.hexdigest() != args.fingerprint:
         raise SystemExit('Disk contents changed since confirmation')
-    if dirty and digest.digest() == hashlib.sha256(bytes(6 * BLOCK_SIZE)).digest():
+    blank = digest.digest() == hashlib.sha256(bytes(6 * BLOCK_SIZE)).digest()
+    foreign = not blank and not native_zoned_header(first)
+    if foreign != args.force_foreign:
+        raise SystemExit('Disk layout does not match forced format confirmation')
+    if dirty and blank:
         raise SystemExit('Blank headers but written sequential zones. Inspect disk manually.')
     if args.reset:
         for i, z in enumerate(dirty, 1):
@@ -283,7 +332,7 @@ def main():
     unmapped = struct.pack('<II', 0xffffffff, 0xffffffff)
     map_block = b''.join([unmapped] * DMZ_MAP_ENTRIES)
     zero_chunk = bytes(4 * 1024 * 1024)
-    sb_block = zones[0][0] // 8
+    sb_block = zones[0][0] * logical // BLOCK_SIZE
     bitmap_start = sb_block + 1 + nr_map_blocks
     secondary_offset = nr_meta_zones * zone_blocks
     for copy_offset in (0, secondary_offset):

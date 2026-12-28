@@ -21,17 +21,19 @@ type Volume struct {
 	ShareUser string `json:"-"`
 }
 type Disk struct {
-	Layout      string `json:"layout,omitempty"`
-	Fingerprint string `json:"fingerprint,omitempty"`
-	Serial      string `json:"serial"`
-	WWID        string `json:"wwid"`
-	Address     string `json:"address"`
-	Model       string `json:"model"`
-	Bytes       uint64 `json:"bytes"`
-	Name        string `json:"name"`
-	State       string `json:"state"`
-	Slot        int    `json:"slot"`
-	DSMID       string `json:"dsm_id"`
+	logicalBytes uint32 // verified against READ CAPACITY when mapping a bound disk
+	Layout       string `json:"layout,omitempty"`
+	Filesystem   string `json:"filesystem,omitempty"`
+	Fingerprint  string `json:"fingerprint,omitempty"`
+	Serial       string `json:"serial"`
+	WWID         string `json:"wwid"`
+	Address      string `json:"address"`
+	Model        string `json:"model"`
+	Bytes        uint64 `json:"bytes"`
+	Name         string `json:"name"`
+	State        string `json:"state"`
+	Slot         int    `json:"slot"`
+	DSMID        string `json:"dsm_id"`
 }
 
 func read(path string) string {
@@ -134,7 +136,10 @@ func freeTopology(device string, ownMap string) bool {
 	return true
 }
 func inventory(config map[string]Volume) ([]Disk, error) {
-	root := "/sys/class/scsi_device"
+	return inventoryAt("/sys/class/scsi_device", config)
+}
+
+func inventoryAt(root string, config map[string]Volume) ([]Disk, error) {
 	devices, err := os.ReadDir(root)
 	if err != nil {
 		return nil, err
@@ -144,8 +149,7 @@ func inventory(config map[string]Volume) ([]Disk, error) {
 	candidates := []Disk{}
 	for _, entry := range devices {
 		device := filepath.Join(root, entry.Name(), "device")
-		if read(filepath.Join(device, "type")) != "20" ||
-			read(filepath.Join(device, "vendor")) != "HGST" {
+		if read(filepath.Join(device, "type")) != "20" {
 			continue
 		}
 		id := read(filepath.Join(device, "wwid"))
@@ -162,15 +166,13 @@ func inventory(config map[string]Volume) ([]Disk, error) {
 			n, _ := strconv.ParseUint(read(filepath.Join("/sys/class/block", b.Name(), "size")), 10, 64)
 			sectors += n
 		}
-		// HC620 capacity until the driver reports sectors.
-		if sectors == 0 {
-			sectors = 27344764928
-		}
+		// sysfs size is always in 512-byte units, even on a 4Kn device.
+		// Leave unknown capacity at zero until DSM or READ CAPACITY supplies it.
 		state := "available"
 		if vol.WWID != "" {
 			state = "offline"
 		}
-		candidates = append(candidates, Disk{WWID: id, Address: entry.Name(), Model: read(filepath.Join(device, "model")), Bytes: sectors * 512, Name: vol.Name, State: state})
+		candidates = append(candidates, Disk{WWID: id, Address: entry.Name(), Model: read(filepath.Join(device, "model")), Bytes: sectors * sectorBytes, Name: vol.Name, State: state})
 	}
 	for _, d := range candidates {
 		if counts[d.WWID] != 1 {

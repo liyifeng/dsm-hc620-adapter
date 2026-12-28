@@ -14,6 +14,7 @@ import (
 )
 
 func TestFormatLayout(t *testing.T) {
+	g, _ := diskGeometry(27344764928 * 512)
 	first := make([]byte, 4096)
 	backup := make([]byte, 4096)
 	read := func(block uint64) []byte {
@@ -27,21 +28,21 @@ func TestFormatLayout(t *testing.T) {
 	}
 	check := func(want string, eligible bool) {
 		t.Helper()
-		got, fp := classifyLayout(read)
+		got, fp, _ := g.classifyLayout(read)
 		if got != want || (fp != "") != eligible {
 			t.Fatalf("%s: got %s fingerprint %q", want, got, fp)
 		}
 	}
 	check("blank", true)
-	_, fp := classifyLayout(read)
+	_, fp, _ := g.classifyLayout(read)
 	if fp != fmt.Sprintf("%x", sha256.Sum256(make([]byte, 6*4096))) {
 		t.Fatal("wrong fingerprint")
 	}
-	if layout, _ := classifyLayout(func(uint64) []byte { return nil }); layout != "unknown" {
+	if layout, fp, _ := g.classifyLayout(func(uint64) []byte { return nil }); layout != "read_error" || fp != "" {
 		t.Fatal("read error accepted")
 	}
 	copy(first[512:], "EFI PART")
-	check("unknown", false)
+	check("foreign", true)
 	clear(first)
 	le := binary.LittleEndian
 	copy(first[64:], "_BHRfS_M")
@@ -52,14 +53,14 @@ func TestFormatLayout(t *testing.T) {
 	checksum()
 	check("native", true)
 	first[0] ^= 1
-	check("unknown", false)
+	check("foreign", true)
 	le.PutUint64(first[136:], 2)
 	checksum()
-	check("unknown", false)
+	check("foreign", true)
 	le.PutUint64(first[136:], 1)
 	le.PutUint64(first[188:], 0x169)
 	checksum()
-	check("unknown", false)
+	check("foreign", true)
 	clear(first)
 	copy(backup, "DBZD")
 	check("unknown", false)
@@ -109,5 +110,47 @@ func TestFormatSingleConfirmedDisk(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("format not scheduled")
+	}
+}
+
+func TestForeignFormatConsent(t *testing.T) {
+	g, _ := diskGeometry(52156 * zoneBytes)
+	for _, tc := range []struct {
+		block     uint64
+		offset    int
+		magic, fs string
+	}{
+		{0, 1024, "\x10\x20\xf5\xf2", "F2FS"},
+		{1, 1024, "\x10\x20\xf5\xf2", "F2FS"},
+		{0, 0, "XFSB", "XFS"},
+		{0, 3, "NTFS    ", "NTFS"},
+		{0, 3, "EXFAT   ", "exFAT"},
+		{16, 64, "_BHRfS_M", "Btrfs"},
+		{1, 256, "unrecognized", ""},
+	} {
+		layout, fp, fs := g.classifyLayout(func(i uint64) []byte {
+			b := make([]byte, 4096)
+			if i == tc.block {
+				copy(b[tc.offset:], tc.magic)
+			}
+			return b
+		})
+		op := Operation{Action: "format", IDs: []string{"disk"}, Serial: "SERIAL01", Fingerprint: fp}
+		if layout != "foreign" || fs != tc.fs || formatAllowed(op, layout, fp) {
+			t.Fatal(tc, layout, fs)
+		}
+		op.Force = true
+		if !formatAllowed(op, layout, fp) || formatAllowed(op, layout, strings.Repeat("0", 64)) {
+			t.Fatal("incorrect fingerprint gate", tc)
+		}
+		for _, other := range []string{"unknown", "dmz", "read_error", "blank", "native", ""} {
+			if formatAllowed(op, other, fp) {
+				t.Fatal("forced unexpected layout", other)
+			}
+		}
+		op.IDs = append(op.IDs, "second")
+		if formatAllowed(op, layout, fp) {
+			t.Fatal("multiple targets accepted")
+		}
 	}
 }

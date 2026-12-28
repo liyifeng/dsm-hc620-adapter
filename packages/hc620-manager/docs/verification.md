@@ -36,7 +36,7 @@ r12 登录后 GET /api/disks 返回 HTTP 200 和空数组。DSM load_info 只列
 
 从 DSM 7.2 的 r14 与 r15 安装包提取实际 CSS，分别在相同的普通宿主页面加载。原始表格宽度 113px，r14 加载后变为 1212px，首格内边距从 1px 变成 14px 12px 14px 20px。r15 的表格、首格、按钮、内容区及盒模型均保持原值。此对照验证了跨页面加载时的影响，DSM 实机安装过程仍需单独验证。
 
-升级后完整刷新 DSM 桌面，在不打开 HC620 Manager 的情况下检查套件中心、File Station 和控制面板。随后打开 HC620 Manager 再核对上述窗口。仅修复样式无需更换独立磁盘服务。
+升级后完整刷新 DSM 桌面，在不打开「瓜盘桥接器」的情况下检查套件中心、File Station 和控制面板。随后打开「瓜盘桥接器」再核对上述窗口。仅修复样式无需更换独立磁盘服务。
 
 196（DSM 7.2.2-72806 Update 3）全新安装 1.0.15-0001 后启动普通套件，synopkg 状态为 running。通过 DSM HTTPS 入口核对 style.css 和 app.js 均返回 404，index.html、hc620-manager.css 和 hc620-manager.js 均返回 200。新 CSS 与本地源文件 SHA-256 一致。未安装独立磁盘服务，尚未目视验收 DSM 桌面窗口。
 
@@ -87,7 +87,7 @@ r20 使用测试账号手填、缓存密码均能通过预览。在 Chrome 独�
 - r35 移除回环请求。升级时发现浏览器会缓存未带版本的 HTML，导致新后端收到旧网页的请求。r36 给 DSM 桌面入口、CSS 和脚本统一加版本参数。同一浏览器配置直接打开 `index.html?v=36` 并加载对应脚本。
 - r36 用升级前的浏览器配置及新建 Chrome 配置验证。均显示两块硬盘，连续三次刷新和目录建议成功。两次桌面轮询、退出应用授权、重载桌面和再次打开套件后，原 DSM 登录仍有效。开发机的独立只读测试通过本地 synowebapi 核实两块候选盘，未安装或启动独立磁盘服务，未写盘。
 
-回归脚本为 `tests/chrome-session.cjs`。使用可从桌面双击 HC620 Manager 的测试账号，安装 Chrome 和 Playwright，设置 `DSM_URL`（HTTPS）、`DSM_USER` 和 `DSM_SPK_RELEASE`（如 36），通过标准输入传入密码。自签名开发机可设置经独立核对的 `DSM_CERT_SPKI`。脚本仅适用无需交互式二次验证的测试账号，不输出 Cookie 值或密码。
+回归脚本为 `tests/chrome-session.cjs`。使用可从桌面双击「瓜盘桥接器」的测试账号，安装 Chrome 和 Playwright，设置 `DSM_URL`（HTTPS）、`DSM_USER` 和 `DSM_SPK_BUILD`（如 0042），通过标准输入传入密码。自签名开发机可设置经独立核对的 `DSM_CERT_SPKI`。脚本仅适用无需交互式二次验证的测试账号，不输出 Cookie 值或密码。
 
 ## r38 关闭自动挂载时清理 DSM 空目录
 

@@ -13,43 +13,41 @@ import (
 // Read only the 4KiB blocks needed to resolve Btrfs's 64KiB superblock.
 // Geometry is specific to the two dm-zoned v1 metadata copies produced by
 // initialize-dmz.py. Never activate a writable mapping just to inspect a label.
-const zoneBlocks = 65536
-
 type blockReader func(uint64) []byte
 
 func deviceLabel(d Disk) (label string, ok bool) {
-	withDiskReader(d, func(read blockReader) { label, ok = zonedLabel(read) })
+	withDiskReader(d, func(g geometry, read blockReader) { label, ok = g.zonedLabel(read) })
 	return
 }
 
-func metadataBase(readBlock blockReader) (uint64, bool) {
+func (g geometry) metadataBase(readBlock blockReader) (uint64, bool) {
 	le := binary.LittleEndian
 	var base, gen uint64
 	found := false
-	for _, offset := range []uint64{0, 2 * zoneBlocks} {
+	for _, offset := range []uint64{0, g.copyZones * zoneBlocks} {
 		b := readBlock(offset)
 		if len(b) != 4096 || le.Uint32(b) != 0x445a4244 || le.Uint32(b[4:]) != 1 ||
-			le.Uint64(b[16:]) != offset || le.Uint32(b[24:]) != 104415 || le.Uint32(b[28:]) != 16 ||
-			le.Uint32(b[32:]) != 52136 || le.Uint32(b[36:]) != 102 || le.Uint32(b[40:]) != 104312 {
+			le.Uint64(b[16:]) != offset || uint64(le.Uint32(b[24:])) != 1+g.maps+g.bitmaps || le.Uint32(b[28:]) != reservedZones ||
+			uint64(le.Uint32(b[32:])) != g.chunks || uint64(le.Uint32(b[36:])) != g.maps || uint64(le.Uint32(b[40:])) != g.bitmaps {
 			continue
 		}
-		g := le.Uint64(b[8:])
+		generation := le.Uint64(b[8:])
 		sum := le.Uint32(b[44:])
 		data := bytes.Clone(b)
 		le.PutUint32(data[44:], 0)
-		if ^crc32.Update(^uint32(g), crc32.IEEETable, data) != sum {
+		if ^crc32.Update(^uint32(generation), crc32.IEEETable, data) != sum {
 			continue
 		}
-		if !found || g > gen {
-			base, gen, found = offset, g, true
+		if !found || generation > gen {
+			base, gen, found = offset, generation, true
 		}
 	}
 	return base, found
 }
 
-func zonedLabel(readBlock blockReader) (string, bool) {
+func (g geometry) zonedLabel(readBlock blockReader) (string, bool) {
 	le := binary.LittleEndian
-	base, found := metadataBase(readBlock)
+	base, found := g.metadataBase(readBlock)
 	if !found {
 		return "", false
 	}
@@ -63,10 +61,10 @@ func zonedLabel(readBlock blockReader) (string, bool) {
 		if zone == 0xffffffff {
 			continue
 		}
-		if zone < 4 || zone >= 52156 {
+		if uint64(zone) < 2*g.copyZones || uint64(zone) >= g.zones {
 			return "", false
 		}
-		bitmap := readBlock(base + 103 + 2*uint64(zone))
+		bitmap := readBlock(base + 1 + g.maps + bitmapBlocksPerZone*uint64(zone))
 		if len(bitmap) != 4096 {
 			return "", false
 		}
@@ -123,7 +121,7 @@ func uniqueName(label string, used map[string]bool, exists func(string) bool) st
 	return ""
 }
 
-func suggestNames(disks []Disk, cfg map[string]Volume, selection string) map[string]suggestion {
+func suggestNames(disks []Disk, cfg map[string]Volume, selection string, readLabels bool) map[string]suggestion {
 	result := map[string]suggestion{}
 	used := map[string]bool{}
 	for _, v := range cfg {
@@ -144,7 +142,11 @@ func suggestNames(disks []Disk, cfg map[string]Volume, selection string) map[str
 			if d.WWID != id || d.State != "available" {
 				continue
 			}
-			label, ok := deviceLabel(d)
+			var label string
+			var ok bool
+			if readLabels {
+				label, ok = deviceLabel(d)
+			}
 			name := uniqueName(label, used, func(name string) bool {
 				if _, err := os.Lstat("/volume1/" + name); err == nil {
 					return true

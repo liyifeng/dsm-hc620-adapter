@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -14,7 +15,16 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 DEST = "/usr/local/lib/hc620-manager"
-RELEASE = 38
+# Only change APP_VERSION when a new iteration is explicitly selected.
+# All DSM targets in the same build share one monotonically increasing number.
+APP_VERSION = "1.0.3"
+BUILD_NUMBER = 44
+
+
+def package_version(version, build):
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version) or not 1 <= build <= 9999:
+        raise ValueError("Expected a three-part app version and build number 1..9999")
+    return f"{version}-{build:04d}"
 
 
 def archive(directory, compressed):
@@ -40,6 +50,7 @@ def main():
     parser.add_argument("--modules", type=Path, required=True)
     parser.add_argument("--output", type=Path, default=ROOT / "build/spk")
     args = parser.parse_args()
+    version = package_version(APP_VERSION, BUILD_NUMBER)
     target, modules = args.target.resolve(), args.modules.resolve()
     profile = dict(line.split("=", 1) for line in (target / "target.env").read_text().splitlines()
                    if "=" in line and not line.startswith("#"))
@@ -56,8 +67,8 @@ def main():
         raise ValueError("Module target mismatch")
     names = ("hc620-sd.ko", "dm-hc620-zoned.ko")
     driver = (modules / "hc620-sd.ko").read_bytes()
-    if b"HSH721414ALE6M4 " in driver:
-        raise ValueError("hc620-sd.ko still contains the M4-only probe filter; rebuild modules from the TYPE_ZBC source")
+    if b"hc620_probe=type_zbc\0" not in driver:
+        raise ValueError("Rebuild hc620-sd.ko from the vendor-independent TYPE_ZBC source")
     sums = "".join(f"{hashlib.sha256((modules / n).read_bytes()).hexdigest()}  {n}\n" for n in names)
     if sums != (modules / "SHA256SUMS").read_text():
         raise ValueError("Module checksum mismatch")
@@ -91,14 +102,16 @@ def main():
         shutil.copytree(HERE / "spk/ui/images", payload / "ui/images")
         # DSM caches the desktop entry independently of its script and CSS.
         config = json.loads((HERE / "spk/ui/config").read_text())
-        config[".url"]["com.hc620.manager"]["url"] += f"?v={RELEASE}"
-        (payload / "ui/config").write_text(json.dumps(config, indent=2) + "\n")
+        app = config[".url"]["com.hc620.manager"]
+        app["url"] += f"?v={BUILD_NUMBER}"
+        (payload / "ui/config").write_text(json.dumps(config, ensure_ascii=False, indent=2) + "\n")
         for name in ("index.html", "hc620-manager.js", "hc620-manager.css", "icon.png"):
             source = HERE / "server/web" / name
             destination = payload / "ui" / name
             if name == "index.html":
-                html = source.read_text().replace('hc620-manager.css?v=24', f'hc620-manager.css?v={RELEASE}')
-                html = html.replace('hc620-manager.js?v=24', f'hc620-manager.js?v={RELEASE}')
+                html = source.read_text().replace('hc620-manager.css?v=24', f'hc620-manager.css?v={BUILD_NUMBER}')
+                html = html.replace('hc620-manager.js?v=24', f'hc620-manager.js?v={BUILD_NUMBER}')
+                html = html.replace('href="icon.png"', f'href="icon.png?v={BUILD_NUMBER}"')
                 destination.write_text(html)
             else:
                 shutil.copyfile(source, destination)
@@ -138,10 +151,10 @@ def main():
         package = archive(payload, True)
         (outer / "package.tgz").write_bytes(package)
         info = {
-            "package": "HC620Manager", "version": f"1.0.{RELEASE}-0001",
-            "displayname": "HC620 Manager", "description": "HC620 SATA mount manager",
-            "description_enu": "Manage HC620 SATA mounts and automatic mounting.",
-            "description_chs": "管理 HC620 SATA 挂载和开机自动挂载。",
+            "package": "HC620Manager", "version": version,
+            "displayname": app["title"], "description": app["desc"],
+            "description_enu": "Adds support for host-managed SMR (HM-SMR) drives on Synology NAS, including the HC620 and its SAS variants.",
+            "description_chs": app["desc"],
             "maintainer": "地瓜真好吃", "maintainer_url": "https://github.com/liyifeng/dsm-hc620-adapter",
             "arch": profile["DSM_PLATFORM"],
             "os_min_ver": profile["DSM_SERIES"] + "-" + profile["DSM_BUILD"], "dsmuidir": "ui",
@@ -149,7 +162,7 @@ def main():
             "checksum": hashlib.md5(package).hexdigest(),
         }
         (outer / "INFO").write_text("".join(f'{k}="{v}"\n' for k, v in info.items()))
-        name = f"HC620Manager-{profile['DSM_VERSION']}-{profile['DSM_BUILD']}-{profile['DSM_UPDATE']}-{filename_arch}-r{RELEASE}.spk"
+        name = f"HC620Manager-{profile['DSM_VERSION']}-{profile['DSM_BUILD']}-{profile['DSM_UPDATE']}-{filename_arch}-v{version}.spk"
         destination = args.output / name
         destination.write_bytes(archive(outer, False))
         # The root-service archive is embedded in the SPK; remove any sidecar

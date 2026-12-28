@@ -4272,6 +4272,7 @@ static const struct syno_gendisk_operations syno_scsi_gd_ops = {
 
 static int hc620_major;
 module_param(writable, bool, 0400);
+MODULE_INFO(hc620_probe, "type_zbc");
 MODULE_PARM_DESC(writable, "Permit writes from the HC620 dm-zoned mapping");
 
 static int sd_probe(struct device *dev)
@@ -4282,8 +4283,7 @@ static int sd_probe(struct device *dev)
 	int index;
 	int error;
 
-	if (sdp->type != TYPE_ZBC ||
-	    strncmp(sdp->vendor, "HGST    ", 8))
+	if (sdp->type != TYPE_ZBC)
 		return -ENODEV;
 
 	scsi_autopm_get_device(sdp);

@@ -77,8 +77,8 @@ func bootstrapStart() error {
 
 func setupWebSocket() string { return filepath.Join(bootstrapDir(), "setup-web.sock") }
 
-// Require the worker that cleans empty DSM metadata directories on disable.
-const workerProtocol = "6"
+// The worker and initializer must both enforce explicit foreign-format consent.
+const workerProtocol = "8"
 
 func installOverSSH(user, password, otp string, archive []byte, beforeStart func()) error {
 	if !validUser.MatchString(user) || password == "" {
@@ -387,14 +387,14 @@ func bootstrapServe() error {
 
 const setupPage = `<!doctype html><html lang="zh-CN"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>HC620 Manager · 初始设置</title>
+<title>瓜盘桥接器 · 初始设置</title>
 <style>
 body{font:16px system-ui,sans-serif;background:#f2f5fa;color:#17253b;margin:0;padding:32px}
 main{max-width:530px;background:white;margin:7vh auto;padding:28px;border-radius:14px;box-shadow:0 8px 30px #19325418}
 label{display:block;margin:16px 0}input:not([type=checkbox]){display:block;width:100%;box-sizing:border-box;padding:10px;border:1px solid #aab7c9;border-radius:6px}
 button{background:#1766b5;color:white;border:0;padding:12px 18px;border-radius:8px;cursor:pointer}
 p{line-height:1.55}#error{color:#a21b29}small{color:#52647a}
-</style><main><h1>HC620 Manager</h1><h2>首次设置 / Initial setup</h2>
+</style><main><h1>瓜盘桥接器</h1><h2>首次设置 / Initial setup</h2>
 <p>普通套件已启动。使用 DSM 管理员账号授权安装磁盘操作服务。需要启用 DSM SSH，账号须能使用 sudo。</p>
 <p>Authorize the disk service with a DSM administrator account. DSM SSH and sudo access are required.</p>
 <p><small>此页面使用 DSM 当前连接。<br>This page uses the current DSM connection.</small></p>

@@ -45,6 +45,17 @@ def verify_ui(inner):
                 raise ValueError(f"Unscoped DSM selector: {selector}")
 
 
+def parse_build(version):
+    match = re.fullmatch(r"([0-9]+\.[0-9]+\.[0-9]+)-([0-9]{4})", version)
+    if not match or match[2] == "0000":
+        raise ValueError(f"Invalid package version: {version}")
+    # Archived SPKs encoded the build in the patch component, through r42.
+    legacy = re.fullmatch(r"1\.0\.([0-9]+)-0001", version)
+    if legacy and 9 <= int(legacy[1]) <= 42:
+        return int(legacy[1])
+    return int(match[2])
+
+
 def verify(path):
     outer = unpack(path.read_bytes())
     privilege = json.loads(outer["conf/privilege"][0])
@@ -58,12 +69,11 @@ def verify(path):
     if hashlib.md5(package).hexdigest() != info["checksum"]:
         raise ValueError("Invalid package.tgz checksum")
     inner = unpack(package)
-    release = re.fullmatch(r"1\.0\.(\d+)-0001", info["version"])
-    if release:
-        html = inner["ui/index.html"][0].decode()
-        cache_versions = re.findall(r'(?:hc620-manager\.css|hc620-manager\.js)\?v=(\d+)', html)
-        if cache_versions != [release.group(1), release.group(1)]:
-            raise ValueError("UI asset cache versions must match the package release")
+    build = parse_build(info["version"])
+    html = inner["ui/index.html"][0].decode()
+    cache_versions = re.findall(r'(?:hc620-manager\.css|hc620-manager\.js)\?v=([0-9]+)', html)
+    if cache_versions != [str(build), str(build)]:
+        raise ValueError("UI asset cache versions must match the package build")
     resource = json.loads(outer["conf/resource"][0])
     if resource or info.get("adminport"):
         raise ValueError("Native DSM UI must not register a separate port")
@@ -83,7 +93,10 @@ def verify(path):
         if data[:4] != b"\x7fELF" or int.from_bytes(data[18:20], "little") != 62:
             raise ValueError(f"Expected x86_64 ELF: {name}")
     sums = inner["modules/SHA256SUMS"][0].decode().splitlines()
-    if b"HSH721414ALE6M4 " in inner["modules/hc620-sd.ko"][0]:
+    driver = inner["modules/hc620-sd.ko"][0]
+    if build >= 42 and b"hc620_probe=type_zbc\0" not in driver:
+        raise ValueError("Missing vendor-independent TYPE_ZBC driver")
+    if b"HSH721414ALE6M4 " in driver:
         raise ValueError("hc620-sd.ko still contains the M4-only probe filter")
     for line in sums:
         digest, name = line.split()
@@ -106,15 +119,20 @@ def verify(path):
                  "units/hc620-manager.service", "units/hc620-manager-guard.service"):
         if bundle[name][0] != inner[name][0]:
             raise ValueError(f"Bootstrap and package differ: {name}")
-    if release and int(release.group(1)) >= 37:
+    if build >= 37:
         initializer = "runtime/initialize-dmz.py"
         source = bundle[initializer][0]
         if source != inner[initializer][0] or b"--fingerprint" not in source or b"--serial" not in source:
             raise ValueError("Missing or mismatched guarded initializer")
+        if build >= 44 and (b"--force-foreign" not in source or
+                            b"--force-foreign" not in bundle["bin/hc620-manager"][0] or
+                            b'id="force-confirm"' not in inner["ui/index.html"][0] or
+                            b"forceConfirm" not in inner["ui/hc620-manager.js"][0]):
+            raise ValueError("Incomplete forced format confirmation flow")
         compile(source, initializer, "exec")
     for name in ("install.sh", "upgrade.sh", "uninstall.sh"):
         subprocess.run(["sh", "-n"], input=bundle[name][0], check=True)
-    if info["version"] in ("1.0.17-0001", "1.0.18-0001", "1.0.19-0001", "1.0.20-0001", "1.0.21-0001", "1.0.22-0001", "1.0.23-0001", "1.0.24-0001", "1.0.25-0001"):
+    if 17 <= build <= 25:
         for data, required in (
             (outer["scripts/preuninst"][0], [b"check-clean", b"UPGRADE", b"SYNOPKG_TEMP_LOGFILE"]),
             (bundle["uninstall.sh"][0], [b"remove-service --local-confirm"]),
@@ -126,16 +144,22 @@ def verify(path):
                 raise ValueError(f"Incomplete two-step removal support: {required}")
     app_config = json.loads(inner["ui/config"][0])
     app = app_config[".url"][info["dsmappname"]]
+    if build >= 41:
+        title = app.get("title")
+        desc = app.get("desc")
+        if not title or info.get("displayname") != title or f"<title>{title}</title>" not in html:
+            raise ValueError("Package Center, desktop and window titles must match")
+        if not desc or info.get("description") != desc or info.get("description_chs") != desc:
+            raise ValueError("Package Center and desktop descriptions must match")
     expected_url = f"/webman/3rdparty/{info['package']}/index.html"
-    if release and int(release.group(1)) >= 36:
-        expected_url += f"?v={release.group(1)}"
+    if build >= 36:
+        expected_url += f"?v={build}"
     if app.get("url") != expected_url or "ui/index.html" not in inner:
         raise ValueError(f"DSM desktop URL must be {expected_url}")
     for name in ("ui/config", "ui/index.html", "ui/hc620-manager.js", "ui/hc620-manager.css"):
         if name not in inner:
             raise ValueError(f"Missing UI file: {name}")
-    if info["version"] in ("1.0.20-0001", "1.0.21-0001", "1.0.22-0001", "1.0.23-0001", "1.0.24-0001", "1.0.25-0001"):
-        html = inner["ui/index.html"][0].decode()
+    if 20 <= build <= 25:
         cards = re.split(r'<div class="stat(?: [^"]*)?">', html)[1:]
         if (len(cards) != 4
                 or 'id="service-state"' not in cards[0]
@@ -143,7 +167,7 @@ def verify(path):
                 or 'data-tab="activity"' in html or 'id="activity-view"' in html):
             raise ValueError("Unexpected disk summary layout")
     verify_ui(inner)
-    print(f"OK {path.name} ({info['arch']})")
+    print(f"OK {path.name} ({info['version']}, {info['arch']})")
 
 
 if __name__ == "__main__":

@@ -24,6 +24,7 @@ import (
 const socket = "/run/hc620-manager.sock"
 
 type Operation struct {
+	Force       bool              `json:"force,omitempty"`
 	Serial      string            `json:"serial,omitempty"`
 	Fingerprint string            `json:"fingerprint,omitempty"`
 	Action      string            `json:"action"`
@@ -367,7 +368,7 @@ func (s *Worker) handler() http.Handler {
 				return
 			}
 			validAction := op.Action == "enable" || op.Action == "disable" || validFormatRequest(op)
-			if !validAction || len(op.IDs) == 0 || len(op.IDs) > 64 ||
+			if !validAction || (op.Force && op.Action != "format") || len(op.IDs) == 0 || len(op.IDs) > 64 ||
 				!validUser.MatchString(op.Actor) || (op.Action == "enable" && !validUser.MatchString(op.User)) {
 				failure(w, 400, fmt.Errorf("invalid operation"))
 				return
@@ -579,12 +580,23 @@ func replyDisks(w http.ResponseWriter, cfg map[string]Volume, allowed map[string
 		failure(w, 500, err)
 		return
 	}
+	replyInventory(w, cfg, allowed, r, ds)
+}
+
+func replyInventory(w http.ResponseWriter, cfg map[string]Volume, allowed map[string]diskInfo, r *http.Request, ds []Disk) {
 	filtered := []Disk{}
 	for _, d := range ds {
 		if info, confirmed := allowed[d.Address]; confirmed && (info.WWID == "" || info.WWID == d.WWID) {
 			d.Serial = info.Serial
 			if d.State == "available" && r.URL.Path == "/disks" {
-				d.Layout, d.Fingerprint = diskLayout(d)
+				d.Layout = "read_error"
+				withDiskReader(d, func(g geometry, read blockReader) {
+					d.Bytes = g.zones * zoneBytes
+					d.Layout, d.Fingerprint, d.Filesystem = g.classifyLayout(read)
+				})
+				if d.Layout == "foreign" && d.Filesystem == "" {
+					d.Filesystem = probeFilesystem(d)
+				}
 				if d.Fingerprint != "" && (!formatSerial.MatchString(d.Serial) || scsiSerial(scsiPath(d)) != d.Serial) {
 					d.Layout, d.Fingerprint = "unknown", ""
 				}
@@ -608,8 +620,8 @@ func replyDisks(w http.ResponseWriter, cfg map[string]Volume, allowed map[string
 			filtered = append(filtered, Disk{WWID: id, Address: "—", Name: v.Name, State: "offline"})
 		}
 	}
-	if r.URL.Path == "/names" {
-		reply(w, 200, suggestNames(filtered, cfg, r.Header.Get("X-HC620-Selection")))
+	if r.URL.Path == "/names" || r.URL.Path == "/api/preview/names" {
+		reply(w, 200, suggestNames(filtered, cfg, r.Header.Get("X-HC620-Selection"), r.URL.Path == "/names"))
 		return
 	}
 	reply(w, 200, filtered)

@@ -1,5 +1,5 @@
 [Unit]
-Description=HC620 Manager
+Description=瓜盘桥接器
 Requires=hc620-manager-guard.service
 After=hc620-manager-guard.service
 RequiresMountsFor=/volume1

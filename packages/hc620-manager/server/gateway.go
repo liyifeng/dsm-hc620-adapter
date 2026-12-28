@@ -163,7 +163,8 @@ func (g *gatewayState) handle(w http.ResponseWriter, r *http.Request) {
 				failure(w, 400, err)
 				return
 			}
-			r.URL.Path = strings.TrimPrefix(path, "/preview")
+			// Keep the preview route distinct from the worker's /disks and
+			// /names. The package account cannot inspect raw SCSI devices.
 			replyDisks(w, nil, allowed, r)
 			return
 		}

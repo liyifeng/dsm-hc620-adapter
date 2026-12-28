@@ -3,8 +3,8 @@
     "com.hc620.manager": {
       "type": "url",
       "icon": "images/icon_{0}.png",
-      "title": "HC620 Manager",
-      "desc": "HC620 mount management",
+      "title": "瓜盘桥接器",
+      "desc": "让群晖支持主机管理型硬盘（hm-smr），例如：HC620以及它的sas系列。",
       "url": "/webman/3rdparty/HC620Manager/index.html",
       "allUsers": false
     }

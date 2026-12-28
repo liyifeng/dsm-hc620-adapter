@@ -22,6 +22,7 @@ func TestNameSuggestions(t *testing.T) {
 	}
 }
 func TestLabelFromZonedMetadata(t *testing.T) {
+	g, _ := diskGeometry(27344764928 * 512)
 	le := binary.LittleEndian
 	blocks := map[uint64][]byte{}
 	readBlock := func(i uint64) []byte { return blocks[i] }
@@ -60,15 +61,15 @@ func TestLabelFromZonedMetadata(t *testing.T) {
 	copy(fs[299:], "照片")
 	le.PutUint32(fs, crc32.Checksum(fs[32:], crc32.MakeTable(crc32.Castagnoli)))
 	blocks[7*zoneBlocks+16] = fs
-	if name, ok := zonedLabel(readBlock); !ok || name != "照片" {
+	if name, ok := g.zonedLabel(readBlock); !ok || name != "照片" {
 		t.Errorf("label=%s, valid=%t", name, ok)
 	}
 	fs[299] ^= 1
-	if _, ok := zonedLabel(readBlock); ok {
+	if _, ok := g.zonedLabel(readBlock); ok {
 		t.Fatal("corrupt label accepted")
 	}
 	blocks[base][44] ^= 1
-	if _, ok := zonedLabel(readBlock); ok {
+	if _, ok := g.zonedLabel(readBlock); ok {
 		t.Fatal("corrupt dm-zoned header accepted")
 	}
 }
